@@ -8,7 +8,7 @@
 - [ ] 左摇杆 → pitch_up/pitch_down/roll_left/roll_right(推杆向下 = pitch_up,飞行惯例)
 - [ ] LB/RB → yaw_left/yaw_right
 - [ ] RT/LT → throttle_up/throttle_down(线性)
-- [ ] A=gun · X=missile · L3=flare · R3=afterburner · Y=view_toggle · Start=pause · Back=reset_flight
+- [ ] A=missile · X=gun · L3=flare · R3=afterburner · Y=view_toggle · Start=pause · Back=reset_flight
 - [ ] D-Right → target_next
 - [ ] 震动(V 或 A 触发)
 
