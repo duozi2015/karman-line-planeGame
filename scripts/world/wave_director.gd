@@ -70,3 +70,14 @@ func _finish() -> void:
 		if h.has_method("mission_complete"):
 			h.mission_complete(score_txt)
 	get_tree().call_group("radio", "say", "MISSION COMPLETE · RTB", true)
+	var t := get_tree().create_timer(12.0)
+	t.timeout.connect(_restart)
+
+
+## 30 分钟连续游玩闭环:整段任务自动重开
+func _restart() -> void:
+	wave = 0
+	_alive = 0
+	_running = true
+	get_tree().call_group("radio", "say", "NEW SORTIE BEGIN", true)
+	_next_wave()

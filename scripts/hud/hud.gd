@@ -49,6 +49,7 @@ var _cache := {}
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS   # 暂停时仍能显示与解除
 	_player = get_node_or_null(player_path) as Node3D
 	_weapons = get_node_or_null(weapons_path) as Node
 	if _weapons != null:
@@ -296,6 +297,9 @@ func _set_text(lb: Label, s: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if Input.is_action_just_pressed("pause"):
+		var p := not get_tree().paused
+		get_tree().paused = p
 	if _reticle != null:
 		_reticle.queue_redraw()
 	if _radar != null:
@@ -330,7 +334,10 @@ func _process(delta: float) -> void:
 		if is_instance_valid(e) and e.get("missile_incoming"):
 			missile_warn = true
 			break
-	if missile_warn:
+	if get_tree().paused:
+		_set_text(_warn_lb, "PAUSED")
+		_warn_lb.add_theme_color_override("font_color", ICE)
+	elif missile_warn:
 		_set_text(_warn_lb, "MISSILE")
 		_warn_lb.add_theme_color_override("font_color", RED)
 	elif snap.get("stall", false):
