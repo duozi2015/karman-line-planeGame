@@ -29,6 +29,7 @@ const RESPAWN_DELAY := 2.0
 
 ## 机体外观来源(T6):kitbash 真机轮廓(F-16/F-22/MiG-25)或旧 glb 文件
 @export var model_name := "f16"
+@export var terrain_path: NodePath   # 指向 Terrain3D,用于地形感知防穿护栏
 const MODEL_FILES := {"racer": "res://assets/models/player/craft_racer.glb"}
 
 ## 横滚方向开关：true=按下 D 时横滚反向（若手感/D键方向不符可在此翻转）
@@ -38,11 +39,18 @@ const MODEL_FILES := {"racer": "res://assets/models/player/craft_racer.glb"}
 @export var model_x_offset := 0
 
 
+var _terrain: Terrain3D = null
+var _terrain_data: Terrain3DData = null
+
+
 func _ready() -> void:
 	add_to_group("player")
 	_ensure_input_actions()
 	_build_visual()
 	_setup_spawn()
+	_terrain = get_node_or_null(terrain_path) as Terrain3D
+	if _terrain != null:
+		_terrain_data = _terrain.get_data()
 
 
 ## 加载真实模型替换占位盒（若场景里已手动放模型则跳过）
@@ -125,8 +133,11 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 		s.linear_velocity = Vector3.ZERO
 		s.angular_velocity = Vector3.ZERO
 		return
-	# 坠地重生护栏（地面暂无碰撞，防止穿进虚空）
-	if model.state.position.y < 1.0:
+	# 坠地重生护栏:地形感知(撞山/落水都拉回),无地形时退回绝对高度判据
+	var g_h := -1e9
+	if _terrain_data != null:
+		g_h = _terrain_data.get_height(model.state.position)
+	if model.state.position.y < maxf(g_h + 2.5, 1.0):
 		_setup_spawn()
 
 	var dt: float = s.step

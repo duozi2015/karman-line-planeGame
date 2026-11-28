@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://dvl4087iynf1g"
+
+[deps]
+
+files=["res://tools/balance.验收口径:防御循环成功率 40.translation"]
+
+source_file="res://tools/balance.csv"
+dest_files=["res://tools/balance.验收口径:防御循环成功率 40.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

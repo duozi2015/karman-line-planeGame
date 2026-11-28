@@ -123,3 +123,7 @@ reset_flight={
 [physics]
 
 3d/physics_engine="Jolt Physics"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/terrain_3d/plugin.cfg")
