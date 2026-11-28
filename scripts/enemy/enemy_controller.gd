@@ -41,8 +41,16 @@ func _build_visual() -> void:
 	if has_node("Model"):
 		return
 	var inst: Node3D = null
-	if KitbashFighter.has_model(model_kind):
-		inst = KitbashFighter.build(model_kind)
+	if AircraftCatalog.has(model_kind):
+		var cfg: Dictionary = AircraftCatalog.get_cfg(model_kind)
+		var scn: PackedScene = load(cfg["path"])
+		if scn == null:
+			return
+		var wrapper := Node3D.new()
+		var child: Node3D = scn.instantiate()
+		wrapper.add_child(child)
+		ModelFit.fit_cached(child, float(cfg["len"]), str(cfg["path"]) + str(cfg["len"]))
+		inst = wrapper
 	elif model_path != "":
 		var scn: PackedScene = load(model_path)
 		if scn == null:

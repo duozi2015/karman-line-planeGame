@@ -52,7 +52,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS   # 暂停时仍能显示与解除
 	_player = get_node_or_null(player_path) as Node3D
 	_weapons = get_node_or_null(weapons_path) as Node
-	if _weapons != null:
+	if _weapons != null and _weapons.has_signal("target_hit"):
 		_weapons.target_hit.connect(_on_target_hit)
 		_weapons.target_killed.connect(_on_target_killed)
 		_weapons.fired_missile.connect(_on_missile)

@@ -6,7 +6,7 @@
 extends Node
 
 const ENEMY_SCENE := preload("res://scenes/enemy.tscn")
-const ENEMY_KINDS := ["mig25", "f16", "f22", "mig25"]
+const ENEMY_KINDS := ["mirage2000", "f14b", "f16", "f22"]
 
 @export var player_path: NodePath
 @export var waves_total := 3

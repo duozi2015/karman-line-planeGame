@@ -23,6 +23,13 @@ var _target_node: Node3D = null
 var _target_index := -1
 var _shots: Array = []
 var _tracers: Array = []
+var _pool: VfxPool
+
+
+func _ready() -> void:
+	add_to_group("player_weapons")
+	_pool = VfxPool.new()
+	add_child(_pool)
 
 
 func _physics_process(delta: float) -> void:
@@ -125,22 +132,13 @@ func _muzzle_pos(body: Node3D, fwd: Vector3) -> Vector3:
 
 
 func _var_tracer(a: Vector3, b: Vector3) -> void:
-	var line := MeshInstance3D.new()
-	var im := ImmediateMesh.new()
+	var line: MeshInstance3D = _pool.acquire_tracer()
+	var im := line.mesh as ImmediateMesh
+	im.clear_surfaces()
 	im.surface_begin(Mesh.PRIMITIVE_LINES)
 	im.surface_add_vertex(a)
 	im.surface_add_vertex(b)
 	im.surface_end()
-	line.mesh = im
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(1.0, 0.85, 0.4, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.7, 0.2)
-	mat.emission_energy_multiplier = 3.0
-	line.material_override = mat
-	add_child(line)
-	line.global_position = Vector3.ZERO
 	_tracers.append({"visual": line, "life": TRACER_LIFETIME})
 
 
@@ -151,15 +149,13 @@ func _fire_missile(body: Node3D, fwd: Vector3) -> void:
 		return
 	get_tree().call_group("engine_sfx", "missile_launch")
 	var m = ws.missiles.pop_back()
-	var visual := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.18
-	cm.bottom_radius = 0.18
-	cm.height = 1.6
-	visual.mesh = cm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.85, 0.85, 0.9)
-	visual.material_override = mat
+	var visual := Node3D.new()
+	var mscn: PackedScene = load(AircraftCatalog.get_cfg("missile")["path"])
+	if mscn != null:
+		var mchild: Node3D = mscn.instantiate()
+		visual.add_child(mchild)
+		ModelFit.fit_cached(mchild, float(AircraftCatalog.get_cfg("missile")["len"]),
+				str(AircraftCatalog.get_cfg("missile")["path"]) + "2.4")
 	add_child(visual)
 	visual.global_position = m.position
 	# 导弹尾烟(GPUParticles):白灰小烟柱
@@ -236,7 +232,7 @@ func _update_tracers(delta: float) -> void:
 			if tr.life > 0.0:
 				keep.append(tr)
 			else:
-				vis.queue_free()
+				_pool.release_tracer(vis)
 	_tracers = keep
 
 

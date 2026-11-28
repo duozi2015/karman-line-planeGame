@@ -60,7 +60,21 @@ func _build_visual() -> void:
 		return
 	var inst: Node3D = null
 	var kit: Node3D = null
-	if KitbashFighter.has_model(model_name):
+	if AircraftCatalog.has(model_name):
+		# 真机 GLB(flygame 资产):wrapper + 适配(居中/对 +Z/真实尺度)
+		var cfg: Dictionary = AircraftCatalog.get_cfg(model_name)
+		var scn: PackedScene = load(cfg["path"])
+		if scn == null:
+			push_warning("机模加载失败: " + str(cfg["path"]))
+			return
+		var wrapper := Node3D.new()
+		var child: Node3D = scn.instantiate()
+		wrapper.add_child(child)
+		ModelFit.fit_cached(child, float(cfg["len"]), str(cfg["path"]) + str(cfg["len"]))
+		inst = wrapper
+		inst.set_meta("len", cfg["len"])
+		inst.set_meta("twin", cfg["twin"])
+	elif KitbashFighter.has_model(model_name):
 		kit = KitbashFighter.build(model_name)
 		inst = kit   # kitbash 已是真实尺度、机头 +Z、原点即机身中心
 	elif MODEL_FILES.has(model_name):
