@@ -12,6 +12,8 @@ const NOISE_SEC := 2.0
 var _rumble: AudioStreamPlayer
 var _afb: AudioStreamPlayer
 var _alarm: AudioStreamPlayer
+var _gun: AudioStreamPlayer
+var _msl: AudioStreamPlayer
 var _alarm_cd := 0.0
 
 
@@ -67,10 +69,45 @@ static func _blip_wav(freq: float, sec: float) -> AudioStreamWAV:
 
 
 func _ready() -> void:
+	add_to_group("engine_sfx")
 	_rumble = _mk_player(_brown_noise_wav(), -30.0)
 	_afb = _mk_player(_brown_noise_wav(), -60.0)
 	_afb.pitch_scale = 1.7
 	_alarm = _mk_player(_blip_wav(880.0, 0.09), -60.0)
+	_gun = _mk_player(_gun_wav(), -60.0)
+	_msl = _mk_player(_blip_wav(220.0, 0.35), -60.0)
+
+
+## 机炮 bursts:短噪声脉冲(每发调用一次,武器脚本经 engine_sfx 组触发)
+func gun_burst() -> void:
+	if _gun != null:
+		_gun.play()
+
+
+## 导弹发射:低频下沉滑音
+func missile_launch() -> void:
+	if _msl != null:
+		_msl.play()
+
+
+## 预生成机炮声:30ms 白噪 × 快速衰减 × 两次叠加(闷响+脆响)
+static func _gun_wav() -> AudioStreamWAV:
+	var sr := 22050
+	var n := int(sr * 0.07)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var env := pow(1.0 - float(i) / n, 2.5)
+		var noise := randf() * 2.0 - 1.0
+		var thump := sin(TAU * 110.0 * i / sr) * 0.7
+		var s := int((noise * 0.55 + thump) * env * 28000.0)
+		data.encode_s16(i * 2, clampi(s, -32000, 32000))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = sr
+	w.stereo = false
+	w.data = data
+	return w
 
 
 func _mk_player(wav: AudioStreamWAV, db: float) -> AudioStreamPlayer:
@@ -96,7 +133,8 @@ func _process(_delta: float) -> void:
 
 
 ## 每帧应用;missile_warning=true 时告警蜂鸣(频率随威胁)
-func update_from_snapshot(snap: Dictionary, missile_warning := false) -> void:	var lv := calc_levels(snap.get("throttle", 0.3), absf(snap.get("load_factor", 1.0)),
+func update_from_snapshot(snap: Dictionary, missile_warning := false) -> void:
+	var lv := calc_levels(snap.get("throttle", 0.3), absf(snap.get("load_factor", 1.0)),
 			bool(snap.get("afterburner", false)), snap.get("stall_intensity", 0.0))
 	var stall: float = snap.get("stall_intensity", 0.0)
 	_rumble.volume_db = lv["vol_db"] - (stall * 2.0)   # afb 层接管 boost 部分

@@ -1,10 +1,11 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
 [ext_resource type="Script" path="res://scripts/camera/chase_cam.gd" id="2_cam"]
 [ext_resource type="PackedScene" path="res://scenes/target_drone.tscn" id="3_drone"]
 [ext_resource type="Script" path="res://scripts/audio/radio.gd" id="4_radio"]
 [ext_resource type="Script" path="res://scripts/hud/hud.gd" id="5_hud"]
+[ext_resource type="Script" path="res://scripts/world/wave_director.gd" id="6_wave"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_horizon_color = Color(0.68, 0.78, 0.88, 1)
@@ -75,3 +76,7 @@ script = ExtResource("4_radio")
 script = ExtResource("5_hud")
 player_path = NodePath("../Player")
 weapons_path = NodePath("../Player/Weapons")
+
+[node name="WaveDirector" type="Node" parent="."]
+script = ExtResource("6_wave")
+player_path = NodePath("../Player")

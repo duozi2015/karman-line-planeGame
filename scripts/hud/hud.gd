@@ -71,9 +71,8 @@ func _on_target_killed(node: Node) -> void:
 	_score.register_kill(by_gun)
 	_hit_big = true
 	_hit_t = 0.6
-	if _radio_lb != null:
-		_set_text(_radio_lb, "SPLASH ONE!")
-		_radio_t = 3.0
+	# 无线电链路:HUD 不直接写播报,统一走 radio 队列(冷却/打断由它管)
+	get_tree().call_group("radio", "say", "SPLASH ONE!", true)
 	if node is Node3D:
 		get_tree().call_group("cam", "kick", 0.2)
 	_reticle.queue_redraw()
@@ -81,9 +80,7 @@ func _on_target_killed(node: Node) -> void:
 
 func _on_missile(_node: Node) -> void:
 	_score.register_missile()
-	if _radio_lb != null:
-		_set_text(_radio_lb, "FOX 2")
-		_radio_t = 2.0
+	get_tree().call_group("radio", "say", "FOX 2")
 
 
 ## T11:干扰弹视觉(核心诱饵逻辑在 WeaponSystem,这里只做表现)
@@ -99,6 +96,19 @@ func _on_flare() -> void:
 	if _radio_lb != null:
 		_set_text(_radio_lb, "FLARES AWAY")
 		_radio_t = 1.5
+
+
+## 无线电队列下发入口(radio.gd 每条消息调用)
+func radio_text(text: String) -> void:
+	_set_text(_radio_lb, text)
+	_radio_t = 3.0
+
+
+## 波次导演结算:常驻横幅
+func mission_complete(text: String) -> void:
+	_set_text(_radio_lb, text)
+	_radio_t = 3600.0
+	get_tree().call_group("cam", "kick", 0.5)
 
 
 # ---------- UI 构建 ----------

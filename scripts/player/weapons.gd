@@ -11,7 +11,6 @@ signal fired_missile(target: Node)
 signal flare_deployed
 
 const WeaponSystem = preload("res://scripts/core/weapon_system.gd")
-const Explosion = preload("res://scripts/fx/explosion.gd")
 
 const GUN_DAMAGE := 8.0
 const MISSILE_DAMAGE := 80.0
@@ -92,6 +91,7 @@ func _handle_input(body: Node3D, fwd: Vector3) -> void:
 func _fire_guns(body: Node3D, fwd: Vector3) -> void:
 	if not ws.try_fire_guns():
 		return
+	get_tree().call_group("engine_sfx", "gun_burst")
 	var axis := fwd.cross(Vector3.UP)
 	if axis.length() < 1e-4:
 		axis = Vector3.RIGHT
@@ -149,6 +149,7 @@ func _fire_missile(body: Node3D, fwd: Vector3) -> void:
 		return
 	if not ws.try_fire_missile(body.global_position, fwd):
 		return
+	get_tree().call_group("engine_sfx", "missile_launch")
 	var m = ws.missiles.pop_back()
 	var visual := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -205,7 +206,7 @@ func _update_shots(delta: float) -> void:
 			if m.hit:
 				var was_dead: bool = tgt.has_method("is_dead") and tgt.is_dead()
 				tgt.take_damage(MISSILE_DAMAGE)
-				Explosion.spawn(self, (tgt as Node3D).global_position, true)
+				# 死亡爆炸由敌机 _die() 负责(避免双爆炸);存活受击不爆
 				if not was_dead:
 					target_hit.emit(tgt, MISSILE_DAMAGE)
 					if tgt.has_method("is_dead") and tgt.is_dead():

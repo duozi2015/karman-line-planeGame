@@ -1,8 +1,9 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/flight_controller.gd" id="1_fc"]
 [ext_resource type="Script" path="res://scripts/player/afterburner_fx.gd" id="2_abfx"]
 [ext_resource type="Script" path="res://scripts/player/weapons.gd" id="3_weapons"]
+[ext_resource type="Script" path="res://scripts/audio/engine_sfx.gd" id="4_sfx"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_body"]
 size = Vector3(1.6, 1.2, 10)
@@ -25,3 +26,6 @@ script = ExtResource("2_abfx")
 
 [node name="Weapons" type="Node" parent="."]
 script = ExtResource("3_weapons")
+
+[node name="EngineSfx" type="Node" parent="."]
+script = ExtResource("4_sfx")

@@ -1,0 +1,13 @@
+# T13 平衡参数表 —— 每次调参追加一行记录,验收口径:防御循环成功率 40-60%
+# 参数,当前值,位置,备注
+机炮伤害,8,scripts/player/weapons.gd GUN_DAMAGE
+机炮射程,2600,scripts/player/weapons.gd GUN_RANGE
+机炮散布,0.006 rad,scripts/player/weapons.gd GUN_SPREAD
+导弹伤害,80,scripts/player/weapons.gd MISSILE_DAMAGE
+敌机机炮伤害,10,scripts/enemy/enemy_controller.gd _fire_guns
+敌机开火冷却,0.6s,scripts/enemy/enemy_controller.gd _fire_cd
+敌机开火距离,1600,scripts/enemy/enemy_controller.gd _fire_guns
+敌机巡航速度,220,scripts/enemy/enemy_controller.gd CRUISE_SPEED
+锁定时间,见 LOCK_TIME,scripts/core/weapon_system.gd LOCK_TIME
+波次,3 波 x 4 机,scripts/world/wave_director.gd waves_total/wave_size
+敌机刷新距离,2500-4000,scripts/world/wave_director.gd
