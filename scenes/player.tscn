@@ -1,0 +1,19 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/flight_controller.gd" id="1_fc"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_body"]
+size = Vector3(1.6, 1.2, 10)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_body"]
+size = Vector3(7.2, 4.5, 12)
+
+[node name="Player" type="RigidBody3D"]
+mass = 12000.0
+script = ExtResource("1_fc")
+
+[node name="Body" type="MeshInstance3D" parent="."]
+mesh = SubResource("BoxMesh_body")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("BoxShape3D_body")
