@@ -1,7 +1,8 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
 [ext_resource type="Script" path="res://scripts/camera/chase_cam.gd" id="2_cam"]
+[ext_resource type="PackedScene" path="res://scenes/target_drone.tscn" id="3_drone"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_horizon_color = Color(0.68, 0.78, 0.88, 1)
@@ -52,3 +53,15 @@ shape = SubResource("BoxShape3D_ground")
 current = true
 script = ExtResource("2_cam")
 target_path = NodePath("../Player")
+
+[node name="Drone1" parent="." instance=ExtResource("3_drone")]
+position = Vector3(900, 2150, 1600)
+
+[node name="Drone2" parent="." instance=ExtResource("3_drone")]
+position = Vector3(-1400, 2350, 1000)
+
+[node name="Drone3" parent="." instance=ExtResource("3_drone")]
+position = Vector3(500, 1950, -1800)
+
+[node name="Drone4" parent="." instance=ExtResource("3_drone")]
+position = Vector3(1800, 2500, -600)

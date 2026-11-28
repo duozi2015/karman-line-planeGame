@@ -28,7 +28,8 @@ func _process(_delta: float) -> bool:
 	if _player == null:
 		return false
 
-	# 输入脚本:0-120 拉起 · 120-240 右滚 · 240-360 推杆俯冲+油门加满 · 360-600 松杆巡航
+	# 输入脚本:0-120 拉起 · 120-240 右滚 · 240-360 推杆俯冲+油门加满 ·
+	# 360-400 松杆 · 400 切目标 · 410-500 机炮扫射 · 500+ 松键巡航
 	if _f <= 120:
 		Input.action_press("pitch_up")
 	elif _f <= 240:
@@ -38,9 +39,16 @@ func _process(_delta: float) -> bool:
 		Input.action_release("roll_right")
 		Input.action_press("throttle_up")
 		Input.action_press("pitch_down")
+	elif _f == 400:
+		for a in ["throttle_up", "pitch_down"]:
+			Input.action_release(a)
+		Input.action_press("target_next")
+	elif _f == 401:
+		Input.action_release("target_next")
+	elif _f <= 500:
+		Input.action_press("gun")
 	else:
-		Input.action_release("throttle_up")
-		Input.action_release("pitch_down")
+		Input.action_release("gun")
 
 	var p := _player.global_position
 	if not is_finite(p.x + p.y + p.z):

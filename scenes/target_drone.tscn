@@ -1,0 +1,30 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/target_drone.gd" id="1_drone"]
+
+[sub_resource type="SphereMesh" id="SphereMesh_d"]
+radius = 2.4
+height = 4.8
+radial_segments = 20
+rings = 10
+
+[sub_resource type="StandardMaterial3D" id="Mat_drone"]
+albedo_color = Color(0.55, 0.62, 0.72, 1)
+metallic = 0.3
+roughness = 0.45
+emission_enabled = true
+emission = Color(0.1, 0.35, 0.55)
+emission_energy_multiplier = 0.5
+
+[sub_resource type="SphereShape3D" id="SphereShape_d"]
+radius = 3.0
+
+[node name="TargetDrone" type="RigidBody3D"]
+script = ExtResource("1_drone")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("SphereMesh_d")
+material_override = SubResource("Mat_drone")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("SphereShape_d")
