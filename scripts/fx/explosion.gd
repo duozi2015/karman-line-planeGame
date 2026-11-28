@@ -54,6 +54,8 @@ static func spawn(parent: Node, pos: Vector3, big := false) -> void:
 	var tw := light.create_tween()
 	tw.tween_property(light, "light_energy", 0.0, 0.35)
 	tw.tween_callback(light.queue_free)
+	# 相机踢(T7 kick 接口):爆炸越近越晃
+	parent.get_tree().call_group("cam", "kick", 0.35 if big else 0.18)
 	# 火粒子淡出回收
 	var t2 := gp.get_tree().create_timer(gp.lifetime + 0.6)
 	t2.timeout.connect(gp.queue_free)
