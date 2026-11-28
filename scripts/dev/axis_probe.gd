@@ -110,6 +110,13 @@ func _finish_calibration() -> void:
 	if prof.is_empty():
 		prof = {"match": AxisMap.BUILTIN_FSI6["match"],
 				"pairs": AxisMap.BUILTIN_FSI6["pairs"].duplicate(true)}
+	# 把正在校准的设备名加进 match,保证 profile 一定命中它(修 match 盲区)
+	var pads := Input.get_connected_joypads()
+	if pads.size() > 0:
+		var dev := Input.get_joy_name(pads[0]).to_lower()
+		if dev != "" and not prof["match"].has(dev):
+			prof["match"] = prof["match"].duplicate()
+			prof["match"].append(dev)
 	if _cal_key == "throttle":
 		prof["pairs"]["throttle"] = {"axis": best, "absolute": true,
 				"low": _cal_min[best], "high": _cal_max[best]}
