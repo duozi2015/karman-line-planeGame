@@ -27,8 +27,9 @@ var _respawn_timer := -1.0
 
 const RESPAWN_DELAY := 2.0
 
-## 玩家视觉模型（GLB），机头需与机体 +Z 对齐；若模型朝 -Z 可在此旋转
-const PLAYER_MODEL := "res://assets/models/player/craft_racer.glb"
+## 机体外观来源(T6):kitbash 真机轮廓(F-16/F-22/MiG-25)或旧 glb 文件
+@export var model_name := "f16"
+const MODEL_FILES := {"racer": "res://assets/models/player/craft_racer.glb"}
 
 ## 横滚方向开关：true=按下 D 时横滚反向（若手感/D键方向不符可在此翻转）
 @export var invert_roll := true
@@ -49,21 +50,28 @@ func _ready() -> void:
 func _build_visual() -> void:
 	if has_node("Model"):
 		return
-	var scn: PackedScene = load(PLAYER_MODEL)
-	if scn == null:
-		push_warning("玩家模型加载失败: " + PLAYER_MODEL)
+	var inst: Node3D = null
+	var kit: Node3D = null
+	if KitbashFighter.has_model(model_name):
+		kit = KitbashFighter.build(model_name)
+		inst = kit   # kitbash 已是真实尺度、机头 +Z、原点即机身中心
+	elif MODEL_FILES.has(model_name):
+		var scn: PackedScene = load(MODEL_FILES[model_name])
+		if scn == null:
+			push_warning("玩家模型加载失败: " + MODEL_FILES[model_name])
+			return
+		inst = scn.instantiate()
+		inst.scale = Vector3(6.0, 6.0, 6.0)
+	else:
 		return
 	# 隐藏占位盒，换真实模型
 	if has_node("Body"):
 		get_node("Body").visible = false
-	var inst: Node3D = scn.instantiate()
 	inst.name = "Model"
-	# 模型 local +Z 已朝向正确方向，无需 180° 翻转（实测翻转后模型几何前向跑到 -Z，
-	# 与物理纵轴 +Z 相反，导致横滚时机身沿 Z 反向偏移）
-	inst.scale = Vector3(6.0, 6.0, 6.0)          # 放大到更接近战斗机的观感（×3）
 	add_child(inst)
-	# 几何中心 Y 对齐刚体原点（模型 pivot 偏低）；X 手动微调修正横滚观感偏心
-	inst.position = Vector3(model_x_offset, -0.375 * inst.scale.y, 0.0)
+	# glb 文件需 Y 对齐(模型 pivot 偏低);kitbash 无需偏移
+	if kit == null:
+		inst.position = Vector3(model_x_offset, -0.375 * inst.scale.y, 0.0)
 	# 机炮挂点：机头两侧 Marker3D，武器脚本从这取真实开火位（跟随模型坐标）
 	for side in [-0.55, 0.55]:
 		var m3 := Marker3D.new()
