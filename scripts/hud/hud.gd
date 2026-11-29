@@ -353,9 +353,10 @@ func _process(delta: float) -> void:
 	_set_text(_score_lb, _score.banner())
 	var st: Dictionary = _weapons.get_state() if _weapons != null else {}
 	var alt_m: float = snap.get("altitude_m", 0.0)
+	var spd_now: float = snap.get("speed_ms", 0.0)
 	if _region_lb != null:
 		_set_text(_region_lb, "%s\n%s" % [OrbitS.region_name(Vector3(0, alt_m, 0)),
-				("M%.2f" % (spd / 340.0)) if alt_m < 20000.0 else ("VAC %.2fkm" % (alt_m / 1000.0))])
+				("M%.2f" % (spd_now / 340.0)) if alt_m < 20000.0 else ("VAC %.2fkm" % (alt_m / 1000.0))])
 	_set_text(_ammo_lb, "GUN %d  MSL %d  FLR %d" % [st.get("gun_ammo", 0), st.get("missiles", 0), st.get("flares", 0)])
 	var thr: float = snap.get("throttle", 0.0)
 	var bw := _thr_bg.size.x * clampf(thr, 0.0, 1.0)
