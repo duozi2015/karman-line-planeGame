@@ -48,6 +48,9 @@ var _terrain_data: Terrain3DData = null
 func _ready() -> void:
 	add_to_group("player")
 	_ensure_input_actions()
+	# 主菜单选择的机型(会话单例)
+	if has_node("Model") == false and Engine.get_main_loop().root.get_node_or_null("GameSession") != null:
+		model_name = GameSession.selected_model
 	_build_visual()
 	_setup_spawn()
 	_terrain = get_node_or_null(terrain_path) as Terrain3D
@@ -191,6 +194,8 @@ func _read_inputs(dt: float) -> RefCounted:
 	if invert_roll:
 		roll = -roll
 	ci.pitch = Input.get_axis("pitch_down", "pitch_up")
+	if GameSession.invert_pitch:
+		ci.pitch = -ci.pitch
 	ci.roll = roll
 	ci.yaw = Input.get_axis("yaw_left", "yaw_right")
 	# 遥控器 profile（FS-i6 等，design.md §12）：命中设备时轴直读覆盖上面全部，

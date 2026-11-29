@@ -8,6 +8,8 @@
 extends CanvasLayer
 
 const ScoreScript = preload("res://scripts/core/score.gd")
+const ADIScript = preload("res://scripts/core/adi.gd")
+const OrbitS = preload("res://scripts/core/orbit.gd")
 const FlareVisualScript = preload("res://scripts/fx/flare_visual.gd")
 
 const ICE := Color(0.624, 0.847, 1.0)          # #9fd8ff
@@ -41,6 +43,10 @@ var _thr_bar: ColorRect
 var _thr_bg: ColorRect
 var _reticle: Control      # 中央绘制层(准星/目标框/锁定环/命中标记)
 var _radar: Control        # 雷达小图
+var _adi: Control          # 姿态球(底部中央)
+var _alt_tape: Control     # 左高度带
+var _spd_tape: Control     # 右速度带
+var _region_lb: Label      # 区段/马赫
 var _hit_t := 0.0
 var _hit_big := false
 var _radio_t := 0.0
@@ -217,6 +223,31 @@ func _build_ui() -> void:
 	root.add_child(_radar)
 	_radar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_radar.position = Vector2(-200, -170)
+	# —— 姿态球(底部中央) ——
+	_adi = Control.new()
+	_adi.custom_minimum_size = Vector2(200, 200)
+	_adi.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_adi.draw.connect(_draw_adi)
+	root.add_child(_adi)
+	_adi.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_adi.position = Vector2(-100, -250)
+	# —— 左高度带 / 右速度带 ——
+	_alt_tape = Control.new()
+	_alt_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alt_tape.draw.connect(_draw_alt_tape)
+	root.add_child(_alt_tape)
+	_alt_tape.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	_alt_tape.position = Vector2(30, -160)
+	_spd_tape = Control.new()
+	_spd_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_spd_tape.draw.connect(_draw_spd_tape)
+	root.add_child(_spd_tape)
+	_spd_tape.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_spd_tape.position = Vector2(-130, -160)
+	# —— 区段/马赫(速度带下方) ——
+	_region_lb = _label(root, 12, AMBER, F_MONO)
+	_region_lb.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_region_lb.position = Vector2(-150, 150)
 
 
 # ---------- 绘制 ----------
@@ -295,6 +326,10 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("pause"):
 		var p := not get_tree().paused
 		get_tree().paused = p
+	if get_tree().paused and Input.is_key_pressed(KEY_Q):
+		get_tree().paused = false
+		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+		return
 	if _reticle != null:
 		_reticle.queue_redraw()
 	if _radar != null:
@@ -340,3 +375,122 @@ func _process(delta: float) -> void:
 		_warn_lb.add_theme_color_override("font_color", AMBER)
 	else:
 		_set_text(_warn_lb, "")
+
+
+# ---------- T-space:姿态球 / 高度带 / 速度带 ----------
+
+func _draw_adi() -> void:
+	if _adi == null or _player == null:
+		return
+	var r := 92.0
+	var c := _adi.size / 2.0
+	var fwd: Vector3 = _player.global_basis.z
+	var up := Vector3.UP
+	var pitch := rad_to_deg(asin(clampf(fwd.dot(up), -1, 1)))
+	var right: Vector3 = _player.global_basis.x
+	var flat_f := Vector3(fwd.x, 0, fwd.z).normalized()
+	var flat_r := Vector3(right.x, 0, right.z).normalized()
+	# 滚转:右翼矢量相对水平面的倾角(右翼低 → roll+)
+	var roll := -rad_to_deg(asin(clampf(right.dot(up), -1.0, 1.0)))
+	var L: Dictionary = ADIScript.layout(pitch, roll, r)
+	# 外壳
+	_adi.draw_arc(c, r + 4, 0, TAU, 48, GLASS_LINE, 2.0)
+	# 球内容随滚转旋转
+	_adi.draw_set_transform(c, deg_to_rad(roll), Vector2.ONE)
+	var H: float = L["H"]
+	# 天空/地面半区(裁到圆):近似用大矩形+圆弧遮罩不可行,改画扇形拼接
+	var ga: Array = L["ground_arc"]
+	if ga.is_empty():
+		var all_ground: bool = absf(H) >= r
+		var gcol := Color(0.42, 0.31, 0.17, 0.9)
+		var scol := Color(0.52, 0.72, 0.95, 0.85)
+		_adi.draw_circle(c, r, gcol if all_ground and H > 0 else scol)
+	else:
+		var a0: float = ga[0]
+		var a1: float = ga[1]
+		var pts := PackedVector2Array()
+		pts.append(c)
+		var steps := 40
+		for k in steps + 1:
+			var a: float = a0 + (a1 - a0) * k / steps
+			pts.append(c + Vector2(cos(a), sin(a)) * r)
+		_adi.draw_colored_polygon(pts, Color(0.42, 0.31, 0.17, 0.9))
+		_adi.draw_circle(c, r, Color(0.52, 0.72, 0.95, 0.0))
+	# 地平线 + 俯仰梯(球系,随滚转)
+	_adi.draw_line(L["line"][0], L["line"][1], Color.WHITE, 2.0)
+	for m in L["marks"]:
+		var y: float = m["y"]
+		var w := 26.0 if int(m["deg"]) % 20 == 10 else 40.0
+		_adi.draw_line(Vector2(-w, y), Vector2(w, y), Color(1, 1, 1, 0.75), 1.2)
+		_adi.draw_string(F_MONO, Vector2(w + 4, y + 4), str(absi(int(m["deg"]))), HORIZONTAL_ALIGNMENT_LEFT, 30, 10, Color(1, 1, 1, 0.6))
+	_adi.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# 固定机翼符号(琥珀)
+	_adi.draw_line(c + Vector2(-34, 0), c + Vector2(-10, 0), AMBER, 3.0)
+	_adi.draw_line(c + Vector2(10, 0), c + Vector2(34, 0), AMBER, 3.0)
+	_adi.draw_circle(c + Vector2(0, 0), 3.5, AMBER)
+	# 滚转刻度(顶部弧)
+	for tick in [-60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0]:
+		var a2 := deg_to_rad(tick) - PI / 2.0
+		var p0 := c + Vector2(cos(a2), sin(a2)) * (r - 2)
+		var p1 := c + Vector2(cos(a2), sin(a2)) * (r - (12 if absi(int(tick)) % 45 == 0 else 7))
+		_adi.draw_line(p0, p1, ICE_DIM, 1.4)
+
+
+func _draw_alt_tape() -> void:
+	if _alt_tape == null or _player == null:
+		return
+	var sz := _alt_tape.size
+	var cx := 54.0
+	var mid := sz.y / 2.0
+	var px_per_km := 30.0
+	var alt_km := _player.global_position.y / 1000.0
+	_alt_tape.draw_line(Vector2(cx, 0), Vector2(cx, sz.y), GLASS_LINE, 1.2)
+	var step := 1.0   # km 刻度
+	var first := int(floor(alt_km - sz.y / 2.0 / px_per_km))
+	var last := int(ceil(alt_km + sz.y / 2.0 / px_per_km))
+	for k in range(first, last + 1):
+		if k < 0:
+			continue
+		var y := mid + (float(k) - alt_km) * px_per_km
+		var major := k % 5 == 0
+		_alt_tape.draw_line(Vector2(cx - (12 if major else 6), y), Vector2(cx, y), ICE_DIM, 1.2)
+		if major:
+			_alt_tape.draw_string(F_MONO, Vector2(cx - 66, y + 4), "%d" % k, HORIZONTAL_ALIGNMENT_LEFT, 44, 11, ICE_DIM)
+	# 卡门线标记
+	var ky := mid + (100.0 - alt_km) * px_per_km
+	if ky > -20 and ky < sz.y + 20:
+		_alt_tape.draw_line(Vector2(cx - 46, ky), Vector2(cx + 12, ky), AMBER, 1.6)
+		_alt_tape.draw_string(F_MONO, Vector2(cx - 46, ky - 5), "KARMAN 100", HORIZONTAL_ALIGNMENT_LEFT, 100, 10, AMBER)
+	# 当前值框
+	_alt_tape.draw_polygon(
+		PackedVector2Array([Vector2(cx - 56, mid - 12), Vector2(cx + 6, mid - 12), Vector2(cx + 6, mid + 12), Vector2(cx - 56, mid + 12)]),
+		PackedColorArray([GLASS_BG]))
+	_alt_tape.draw_string(F_ORBITRON, Vector2(cx - 50, mid + 5), "%4.1f" % alt_km, HORIZONTAL_ALIGNMENT_LEFT, 60, 15, Color.WHITE)
+
+
+func _draw_spd_tape() -> void:
+	if _spd_tape == null or _player == null:
+		return
+	var snap: Dictionary = _player.get_snapshot()
+	var spd := snap.get("speed_ms", 0.0)
+	var sz := _spd_tape.size
+	var cx := 56.0
+	var mid := sz.y / 2.0
+	var px_per := 0.26   # 每 m/s 像素
+	_spd_tape.draw_line(Vector2(cx, 0), Vector2(cx, sz.y), GLASS_LINE, 1.2)
+	var step := 50.0
+	var first := int(floor((spd - sz.y / 2.0 / px_per) / step) * step)
+	var last := int(ceil((spd + sz.y / 2.0 / px_per) / step) * step)
+	var k := first
+	while k <= last:
+		var y := mid + (float(k) - spd) * px_per
+		var major := k % 100 == 0
+		_spd_tape.draw_line(Vector2(cx, y), Vector2(cx + (12 if major else 6), y), ICE_DIM, 1.2)
+		if major:
+			_spd_tape.draw_string(F_MONO, Vector2(cx + 16, y + 4), str(k), HORIZONTAL_ALIGNMENT_LEFT, 44, 11, ICE_DIM)
+		k += step
+	# 当前值框
+	_spd_tape.draw_polygon(
+		PackedVector2Array([Vector2(cx - 6, mid - 12), Vector2(cx + 60, mid - 12), Vector2(cx + 60, mid + 12), Vector2(cx - 6, mid + 12)]),
+		PackedColorArray([GLASS_BG]))
+	_spd_tape.draw_string(F_ORBITRON, Vector2(cx, mid + 5), "%4.0f" % spd, HORIZONTAL_ALIGNMENT_LEFT, 60, 15, Color.WHITE)
