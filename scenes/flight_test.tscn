@@ -1,4 +1,4 @@
-[gd_scene load_steps=16 format=3]
+[gd_scene load_steps=18 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
 [ext_resource type="Script" path="res://scripts/camera/chase_cam.gd" id="2_cam"]
@@ -9,6 +9,8 @@
 [ext_resource type="Script" path="res://scripts/world/terrain_rig.gd" id="7_rig"]
 [ext_resource type="Script" path="res://scripts/world/terrain_scatter.gd" id="8_scatter"]
 [ext_resource type="Script" path="res://scripts/world/cloud_deck.gd" id="9_cloud"]
+[ext_resource type="Script" path="res://scripts/world/origin_rig.gd" id="10_origin"]
+[ext_resource type="Script" path="res://scripts/world/space_rig.gd" id="11_space"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_horizon_color = Color(0.68, 0.78, 0.88, 1)
@@ -63,6 +65,12 @@ script = ExtResource("8_scatter")
 
 [node name="CloudDeck" type="Node3D" parent="."]
 script = ExtResource("9_cloud")
+
+[node name="OriginRig" type="Node" parent="."]
+script = ExtResource("10_origin")
+
+[node name="SpaceRig" type="Node3D" parent="."]
+script = ExtResource("11_space")
 
 [node name="Player" parent="." instance=ExtResource("1_player")]
 terrain_path = NodePath("../Terrain")

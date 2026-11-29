@@ -32,8 +32,6 @@ ao_strength = 0.4
 roughness = 0.9
 uv_scale = 4.0
 
-[resource]
-mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_wqksh")])
 [sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_grass1"]
 name = "GrassField"
 id = 1
@@ -43,4 +41,6 @@ ao_strength = 0.2
 roughness = 1.0
 uv_scale = 3.0
 
+[resource]
+mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_wqksh")])
 texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_l60cf"), SubResource("Terrain3DTextureAsset_grass1")])

@@ -8,12 +8,14 @@ extends Node
 
 const SR := 22050
 const NOISE_SEC := 2.0
+const OrbitS = preload("res://scripts/core/orbit.gd")
 
 var _rumble: AudioStreamPlayer
 var _afb: AudioStreamPlayer
 var _alarm: AudioStreamPlayer
 var _gun: AudioStreamPlayer
 var _msl: AudioStreamPlayer
+var _shimmer: AudioStreamPlayer
 var _alarm_cd := 0.0
 
 
@@ -76,6 +78,12 @@ func _ready() -> void:
 	_alarm = _mk_player(_blip_wav(880.0, 0.09), -60.0)
 	_gun = _mk_player(_gun_wav(), -60.0)
 	_msl = _mk_player(_blip_wav(220.0, 0.35), -60.0)
+	# 深空 shimmer(earth-migration audio.js 蒸馏:880/1318/1760/2637Hz 正弦簇)
+	_shimmer = AudioStreamPlayer.new()
+	_shimmer.stream = _shimmer_wav()
+	_shimmer.volume_db = -60.0
+	add_child(_shimmer)
+	_shimmer.play()
 
 
 ## 机炮 bursts:短噪声脉冲(每发调用一次,武器脚本经 engine_sfx 组触发)
@@ -110,6 +118,28 @@ static func _gun_wav() -> AudioStreamWAV:
 	return w
 
 
+## 深空微光音:四正弦叠加循环
+static func _shimmer_wav() -> AudioStreamWAV:
+	var n := int(SR * 4.0)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / SR
+		var s := 0.0
+		for f in [880.0, 1318.5, 1760.0, 2637.0]:
+			s += sin(TAU * f * t + f) * 0.25
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 16000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = SR
+	w.stereo = false
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = n
+	return w
+
+
 func _mk_player(wav: AudioStreamWAV, db: float) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.stream = wav
@@ -129,7 +159,13 @@ func _process(_delta: float) -> void:
 		if is_instance_valid(e) and e.get("missile_incoming"):
 			missile_warn = true
 			break
-	update_from_snapshot(body.get_snapshot(), missile_warn)
+	var snap: Dictionary = body.get_snapshot()
+	update_from_snapshot(snap, missile_warn)
+	# 太空混合:大气稀薄 → 引擎声收敛为舱内嗡鸣 + 深空微光上浮
+	var dr: float = OrbitS.density_ratio(body.get_master_position() if body.has_method("get_master_position") else Vector3(0, 0, 0))
+	var space := clampf(1.0 - dr, 0.0, 1.0)
+	_shimmer.volume_db = lerpf(-60.0, -14.0, space)
+	_rumble.volume_db = _rumble.volume_db * lerpf(1.0, 0.45, space)
 
 
 ## 每帧应用;missile_warning=true 时告警蜂鸣(频率随威胁)

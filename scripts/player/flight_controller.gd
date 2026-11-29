@@ -8,6 +8,8 @@
 extends RigidBody3D
 
 const FM = preload("res://scripts/core/flight_model.gd")
+const OriginRigS = preload("res://scripts/world/origin_rig.gd")
+const OrbitS = preload("res://scripts/core/orbit.gd")
 const CI = preload("res://scripts/core/control_inputs.gd")
 const DamageModel = preload("res://scripts/core/damage.gd")
 
@@ -150,16 +152,20 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 		return
 	# 坠地重生护栏:地形感知(撞山/落水都拉回),无地形时退回绝对高度判据
 	var g_h := -1e9
-	if _terrain_data != null:
-		g_h = _terrain_data.get_height(model.state.position)
+	if _terrain_data != null and _terrain != null:
+		g_h = _terrain_data.get_height((get_parent() as Node3D).global_position)
 	if model.state.position.y < maxf(g_h + 2.5, 1.0):
+		_setup_spawn()
+	# 行星护栏:太空层撞进地球(远离地形图时)
+	if (model.state.position - OrbitS.PLANET_C).length() < OrbitS.PLANET_R + 3.0:
 		_setup_spawn()
 
 	var dt: float = s.step
 	var ci = _read_inputs(dt)
 	model.step(ci, dt)
 	# 把模型物理状态写回刚体：姿态/位置/速度由模型驱动，物理引擎只做碰撞
-	s.transform = Transform3D(model.state.basis, model.state.position)
+	# 浮动原点:节点变换用 origin 相对坐标(master 双精度由 origin_rig 管)
+	s.transform = Transform3D(model.state.basis, OriginRigS.to_local(model.state.position))
 	s.linear_velocity = model.state.velocity
 	s.angular_velocity = Vector3.ZERO
 	var snap: Dictionary = model.get_debug_snapshot()
@@ -206,6 +212,10 @@ func _read_inputs(dt: float) -> RefCounted:
 		_throttle = clampf(_throttle + Input.get_axis("throttle_down", "throttle_up") * 0.5 * dt, 0.0, 1.0)
 	ci.throttle = _throttle
 	return ci
+
+
+func get_master_position() -> Vector3:
+	return model.state.position   # 双精度 master 世界坐标
 
 
 func get_snapshot() -> Dictionary:

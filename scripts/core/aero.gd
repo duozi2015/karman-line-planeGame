@@ -10,7 +10,7 @@ const PARAMS := {
 	"mass": 12000.0,          # kg
 	"wing_area": 27.5,        # m²
 	"max_thrust": 70000.0,    # N 军用推力
-	"afb_thrust": 110000.0,   # N 加力燃烧室
+	"afb_thrust": 550000.0,   # N 加力燃烧室(×5,太空冲刺)——用户调校
 	"cd0": 0.02,              # 零升阻力系数
 	"oswald_e": 0.8,          # 奥斯瓦尔德效率
 	"aspect_ratio": 3.0,      # 展弦比

@@ -16,6 +16,7 @@ class_name FlightModel
 extends RefCounted
 
 const FS = preload("res://scripts/core/flight_state.gd")
+const ORB = preload("res://scripts/core/orbit.gd")
 const AERO = preload("res://scripts/core/aero.gd")
 const ATM = preload("res://scripts/core/atmosphere.gd")
 
@@ -59,9 +60,17 @@ func step(inputs, dt: float) -> void:
 		thrust - q * s * cd_val  # 推力 +Z − 阻力 −Z
 	)
 
-	var world_force: Vector3 = st.basis * body_force + Vector3(0.0, -p.mass * GRAVITY, 0.0)
+	# —— 牛顿重力(行星中心在 (0,-R,0),地表重力≈9.82 随高度缓降) ——
+	var g_vec: Vector3 = ORB.gravity_at(st.position)
+	var world_force: Vector3 = st.basis * body_force + g_vec * p.mass
 	var accel: Vector3 = world_force / p.mass
 	st.step(dt, accel)
+
+	# —— 太空惯性阻尼(飞行计算机):稀薄大气下抵消侧漂,指向即飞行 ——
+	if ORB.density_ratio(st.position) < 0.25:
+		var fwd: Vector3 = st.basis * Vector3(0, 0, 1)
+		var v_perp: Vector3 = st.velocity - fwd * st.velocity.dot(fwd)
+		st.velocity -= v_perp * (1.0 - exp(-dt * 1.6))
 
 	# —— 操纵（舵面气动力矩） ——
 	_apply_surfaces(inputs, speed, alpha, beta, q, dt, p)
@@ -71,7 +80,8 @@ func step(inputs, dt: float) -> void:
 	st.afterburner = inputs.afterburner
 
 	# —— 标志位与痕迹 ——
-	_g_vert = (world_force.y + p.mass * GRAVITY) / (p.mass * GRAVITY)  # 非重力垂向分量 / 重力
+	var up_dir: Vector3 = (-g_vec).normalized()
+	_g_vert = (st.basis * body_force / p.mass).dot(up_dir) / 9.81   # 比力沿"上"方向 / g
 	blackout_intensity = clampf((_g_vert - p.g_positive) / 2.0, 0.0, 1.0)
 	redout_intensity = clampf((p.g_negative - _g_vert) / 2.0, 0.0, 1.0)
 
@@ -121,6 +131,16 @@ func _apply_surfaces(inputs, speed: float, alpha: float, beta: float, q: float, 
 		m_z / float(p.i_roll)
 	)
 	state.angular_velocity += ang_accel * dt
+
+	# —— 真空 RCS:动压不足时飞控直接指令角速度(符号与气动舵面一致) ——
+	var rcs_auth: float = clampf(1.0 - q / 300.0, 0.0, 1.0)
+	if rcs_auth > 0.0:
+		var target_w := Vector3(
+			-inputs.pitch * 1.1,      # 拉杆抬头(与气动俯仰同向)
+			inputs.yaw * 0.5,         # E 右偏航
+			-inputs.roll * 2.2        # D 右滚
+		) * rcs_auth
+		state.angular_velocity = state.angular_velocity.lerp(target_w, 1.0 - exp(-dt * 5.0))
 
 	var dv: Vector3 = state.angular_velocity * dt
 	if dv.length() > 1e-9:

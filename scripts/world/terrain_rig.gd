@@ -9,6 +9,7 @@ const DATA_DIR := "res://assets/terrain_data"
 
 func _ready() -> void:
 	var terrain := get_parent() as Terrain3D
+	get_parent().add_to_group("terrain_anchor")
 	if terrain == null:
 		push_error("TerrainRig 必须挂在 Terrain3D 下")
 		return
