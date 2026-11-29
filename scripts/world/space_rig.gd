@@ -120,7 +120,6 @@ func _build_stars() -> void:
 	mat.point_size = 2.0
 	mat.use_point_size = true
 	mat.no_depth_test = true
-	mat.flags = 0
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_stars.add_child(mi)
