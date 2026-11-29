@@ -215,6 +215,8 @@ func _read_inputs(dt: float) -> RefCounted:
 		_throttle = clampf(tv, 0.0, 1.0)
 	else:
 		_throttle = clampf(_throttle + Input.get_axis("throttle_down", "throttle_up") * 0.5 * dt, 0.0, 1.0)
+	# 加力输入(R3 / Space)——此前从未接线,导致永远飞不到太空
+	ci.afterburner = Input.is_action_pressed("afterburner")
 	ci.throttle = _throttle
 	return ci
 

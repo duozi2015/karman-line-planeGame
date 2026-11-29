@@ -63,8 +63,13 @@ func _process(_delta: float) -> bool:
 		for a in ["pitch_up", "roll_right", "throttle_up", "pitch_down"]:
 			Input.action_release(a)
 		var hp: float = _player.get_snapshot().get("player_hp", -1.0)
-		print("SMOKE: pos=(%.0f, %.0f, %.0f)  min_y=%.1f  dead_frames=%d  hp=%.0f"
-				% [p.x, p.y, p.z, _min_y, _dead_frames, hp])
+		var snap: Dictionary = _player.get_snapshot()
+		print("SMOKE: pos=(%.0f, %.0f, %.0f)  min_y=%.1f  dead_frames=%d  hp=%.0f  afb=%s  y_end=%.0f"
+				% [p.x, p.y, p.z, _min_y, _dead_frames, hp, str(snap.get("afterburner", false)), p.y])
+		if not bool(snap.get("afterburner", false)):
+			printerr("SMOKE FAIL: 加力输入未接入飞控")
+			quit(1)
+			return true
 		if _dead_frames > 120:   # 死亡超过 2 秒 = 连环重生护栏失效
 			printerr("SMOKE FAIL: 重生护栏疑似失效(dead_frames=%d)" % _dead_frames)
 			quit(1)
