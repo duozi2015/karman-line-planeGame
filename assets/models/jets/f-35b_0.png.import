@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://8id1bg5gtawe"
-path="res://.godot/imported/f-35b_0.png-30233b4620e516683f8b2ab6a9c991ce.ctex"
+path.s3tc="res://.godot/imported/f-35b_0.png-30233b4620e516683f8b2ab6a9c991ce.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "4d1e47f5e16fb926cb0fa22946820a67"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/jets/f-35b_0.png"
-dest_files=["res://.godot/imported/f-35b_0.png-30233b4620e516683f8b2ab6a9c991ce.ctex"]
+dest_files=["res://.godot/imported/f-35b_0.png-30233b4620e516683f8b2ab6a9c991ce.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

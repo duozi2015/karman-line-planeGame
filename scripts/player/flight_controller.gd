@@ -94,11 +94,12 @@ func _build_visual() -> void:
 	# glb 文件需 Y 对齐(模型 pivot 偏低);kitbash 无需偏移
 	if kit == null:
 		inst.position = Vector3(model_x_offset, -0.375 * inst.scale.y, 0.0)
-	# 机炮挂点：机头两侧 Marker3D，武器脚本从这取真实开火位（跟随模型坐标）
+	# 机炮挂点：机头两侧 Marker3D,按机型真实长度放(真机 nose≈+len*0.42;kitbash 旧值兜底)
+	var mz_len := float(inst.get_meta("len")) if inst.has_meta("len") else 2.2
 	for side in [-0.55, 0.55]:
 		var m3 := Marker3D.new()
 		m3.name = "GunMuzzle%s" % ("L" if side < 0 else "R")
-		m3.position = Vector3(side, 0.15, 1.9)  # 模型局部系（放大后机头前 2m）
+		m3.position = Vector3(side * (1.0 + mz_len * 0.06), 0.12, mz_len * 0.42)
 		inst.add_child(m3)
 
 

@@ -39,6 +39,8 @@ static func fit(model: Node3D, target_len: float) -> Dictionary:
 	var long_len := maxf(size.x, size.z)
 	var s := target_len / maxf(long_len, 0.001)
 	model.scale = Vector3.ONE * s
+	# 二次居中:position 先归零再测(R/S 已生效),否则会把旋转前的旧偏移原样放回
+	model.position = Vector3.ZERO
 	var aabb2 := _merged_aabb(model)
 	model.position = -aabb2.get_center()
 	return {"yaw": yaw, "scale": Vector3.ONE * s, "pos": model.position}

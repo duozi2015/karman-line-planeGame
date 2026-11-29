@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dtnk168i1iy2g"
-path="res://.godot/imported/f-14b_6.png-b551901a9b2d1c0e3a768dbe5dc2fe7d.ctex"
+path.s3tc="res://.godot/imported/f-14b_6.png-b551901a9b2d1c0e3a768dbe5dc2fe7d.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7eed94d458954c8cfbd917087df24db8"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/jets/f-14b_6.png"
-dest_files=["res://.godot/imported/f-14b_6.png-b551901a9b2d1c0e3a768dbe5dc2fe7d.ctex"]
+dest_files=["res://.godot/imported/f-14b_6.png-b551901a9b2d1c0e3a768dbe5dc2fe7d.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

@@ -12,6 +12,7 @@ static func _make_stub() -> Node3D:
 	var bm := BoxMesh.new()
 	bm.size = Vector3(16, 1.6, 2)     # 机身沿 X
 	body.mesh = bm
+	body.position = Vector3(4, 2, 1)  # 内容明显偏心(真机 GLB 常态)
 	root.add_child(body)
 	var fin := MeshInstance3D.new()
 	var fm := BoxMesh.new()
