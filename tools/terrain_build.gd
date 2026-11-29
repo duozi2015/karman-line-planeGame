@@ -10,8 +10,10 @@ const SRC_H := "res://assets/terrain/height_rgb_4096.png"
 const SRC_C := "res://assets/terrain/color_4096.png"
 const REGION_PX := 1024
 const SPACING := 6.0
-const REGIONS := 3
-const SPAN := 18432.0          # REGIONS * REGION_PX * SPACING
+const REGIONS_LO := -2         # region 网格 [-2..1]^2,居中覆盖 ±12288m
+const REGIONS_HI := 1
+const REGION_COUNT := 16
+const SPAN := 24576.0          # 16 * REGION_PX * SPACING(数据域仍 ±9216,边缘留缓冲)
 const SRC_SPAN := 16384.0      # 源图 4096px × 4m
 const H_MAX := 1000.0
 
@@ -33,9 +35,9 @@ func _process(_d: float) -> bool:
 		t.set_assets(assets)
 	var d = t.get_data()
 	d.change_region_size(REGION_PX)
-	t.set_vertex_spacing(SPACING)
-	for rx in REGIONS:
-		for rz in REGIONS:
+	t.set_vertex_spacing(SPACING)   # save/load 不持久化 spacing,运行时 rig 会再设
+	for rx in range(REGIONS_LO, REGIONS_HI + 1):
+		for rz in range(REGIONS_LO, REGIONS_HI + 1):
 			d.add_region_blank(Vector2i(rx, rz), true)
 
 	var sh := Image.load_from_file(ProjectSettings.globalize_path(SRC_H))
@@ -48,16 +50,16 @@ func _process(_d: float) -> bool:
 	var sh_h := float(sh.get_height())
 
 	var pts := 0
-	for rx in REGIONS:
-		for rz in REGIONS:
+	for rx in range(REGIONS_LO, REGIONS_HI + 1):
+		for rz in range(REGIONS_LO, REGIONS_HI + 1):
 			for i in REGION_PX:
-				var wx := -SPAN / 2.0 + (rx * REGION_PX + i) * SPACING
+				var wx := -SPAN / 2.0 + ((rx - REGIONS_LO) * REGION_PX + i) * SPACING
 				# 源图采样列(双线性外推用 clamp)
 				var fx := clampf((wx + SRC_SPAN / 2.0) / SRC_SPAN * (sw - 1.0), 0.0, sw - 1.001)
 				var ix := int(fx)
 				var tx := fx - float(ix)
 				for j in REGION_PX:
-					var wz := -SPAN / 2.0 + (rz * REGION_PX + j) * SPACING
+					var wz := -SPAN / 2.0 + ((rz - REGIONS_LO) * REGION_PX + j) * SPACING
 					var fz := clampf((wz + SRC_SPAN / 2.0) / SRC_SPAN * (sh_h - 1.0), 0.0, sh_h - 1.001)
 					var iz := int(fz)
 					var tz := fz - float(iz)

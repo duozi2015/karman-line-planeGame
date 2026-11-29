@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=16 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
 [ext_resource type="Script" path="res://scripts/camera/chase_cam.gd" id="2_cam"]
@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://scripts/world/wave_director.gd" id="6_wave"]
 [ext_resource type="Script" path="res://scripts/world/terrain_rig.gd" id="7_rig"]
 [ext_resource type="Script" path="res://scripts/world/terrain_scatter.gd" id="8_scatter"]
+[ext_resource type="Script" path="res://scripts/world/cloud_deck.gd" id="9_cloud"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_horizon_color = Color(0.68, 0.78, 0.88, 1)
@@ -23,8 +24,8 @@ tonemap_mode = 3
 tonemap_exposure = 1.05
 fog_enabled = true
 fog_light_color = Color(0.62, 0.72, 0.88, 1)
-fog_density = 0.0004
-fog_sky_affect = 0.25
+fog_density = 0.00018
+fog_sky_affect = 0.15
 fog_height = 900
 fog_height_density = 0.4
 
@@ -56,6 +57,9 @@ script = ExtResource("7_rig")
 
 [node name="Scatter" type="Node" parent="Terrain"]
 script = ExtResource("8_scatter")
+
+[node name="CloudDeck" type="Node3D" parent="."]
+script = ExtResource("9_cloud")
 
 [node name="Player" parent="." instance=ExtResource("1_player")]
 terrain_path = NodePath("../Terrain")

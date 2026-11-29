@@ -13,6 +13,7 @@ func _ready() -> void:
 		push_error("TerrainRig 必须挂在 Terrain3D 下")
 		return
 	terrain.set_data_directory(DATA_DIR)
+	terrain.set_vertex_spacing(6.0)   # spacing 不随数据持久化,必须显式重设
 	var mat: Resource = load("res://assets/terrain_material.tres")
 	if mat != null:
 		terrain.set_material(mat)
