@@ -68,6 +68,10 @@ func _process(delta: float) -> void:
 		shake = Vector3(sin(t * 47.0), sin(t * 53.0 + 1.7), sin(t * 41.0 + 0.9)) * amp * 0.22
 	global_position = _pos + shake
 
+	# 动态远/近平面(earth-migration 纪律):低空 far=60km,太空 far=1e9(地球/月球/太阳进视锥)
+	var space_k := clampf((snap.get("altitude_m", 0.0) - 60000.0) / 40000.0, 0.0, 1.0)
+	far = lerpf(60000.0, 1000000000.0, space_k)
+	near = 0.05
 	# 速度 FOV:200→580 m/s 之间平滑 +12°
 	var want_fov: float = base_fov + speed_fov * clampf((speed - 200.0) / 380.0, 0.0, 1.0)
 	_fov = lerpf(_fov, want_fov, k)

@@ -30,6 +30,7 @@ var stall_intensity := 0.0
 var blackout_intensity := 0.0
 var redout_intensity := 0.0
 var trim_elevator := 0.0      # 配平升降舵偏置（-1..1），杆量叠加其上
+var rocket_active := false    # 卡门火箭模式(供 HUD/尾焰消费)
 
 var _alpha := 0.0
 var _beta := 0.0
@@ -59,6 +60,16 @@ func step(inputs, dt: float) -> void:
 		q * s * cl_val,          # 升力 +Y
 		thrust - q * s * cd_val  # 推力 +Z − 阻力 −Z
 	)
+
+	# —— KÁRMÁN 火箭模式:90° 仰角 + 8-130km + 加力 → 火箭加速(15s 冲线规格) ——
+	rocket_active = false
+	if inputs.afterburner and inputs.throttle > 0.9:
+		var up_dir0: Vector3 = (-ORB.gravity_at(st.position)).normalized()
+		var nose0: Vector3 = st.basis * Vector3(0, 0, 1)
+		var alt0: float = ORB.altitude(st.position)
+		if nose0.dot(up_dir0) > 0.85 and alt0 > 8000.0 and alt0 < 130000.0:
+			rocket_active = true
+			body_force.z += 880.0 * p.mass   # 沿机体轴 +880 m/s²
 
 	# —— 牛顿重力(行星中心在 (0,-R,0),地表重力≈9.82 随高度缓降) ——
 	var g_vec: Vector3 = ORB.gravity_at(st.position)
@@ -166,4 +177,5 @@ func get_debug_snapshot() -> Dictionary:
 		"dynamic_pressure": _q,
 		"throttle": state.throttle,
 		"afterburner": state.afterburner,
+		"rocket": rocket_active,
 	}

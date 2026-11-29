@@ -358,6 +358,12 @@ func _process(delta: float) -> void:
 		_reticle.queue_redraw()
 	if _radar != null:
 		_radar.queue_redraw()
+	if _adi != null:
+		_adi.queue_redraw()
+	if _alt_tape != null:
+		_alt_tape.queue_redraw()
+	if _spd_tape != null:
+		_spd_tape.queue_redraw()
 	_hit_t = maxf(_hit_t - delta, 0.0)
 	_radio_t = maxf(_radio_t - delta, 0.0)
 	if _radio_lb != null and _radio_t <= 0.0 and _radio_lb.text != "":
@@ -472,7 +478,8 @@ func _draw_alt_tape() -> void:
 	var cx := 54.0
 	var mid := sz.y / 2.0
 	var px_per_km := 30.0
-	var alt_km := _player.global_position.y / 1000.0
+	var snap_a: Dictionary = _player.get_snapshot()
+	var alt_km: float = float(snap_a.get("altitude_m", _player.global_position.y)) / 1000.0   # master 高度(rebase 安全)
 	_alt_tape.draw_line(Vector2(cx, 0), Vector2(cx, sz.y), GLASS_LINE, 1.2)
 	var step := 1.0   # km 刻度
 	var first := int(floor(alt_km - sz.y / 2.0 / px_per_km))

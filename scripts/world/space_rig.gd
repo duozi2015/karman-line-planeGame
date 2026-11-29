@@ -11,6 +11,8 @@ const EARTH_R := 6371000.0
 
 var _earth: MeshInstance3D
 var _limb: MeshInstance3D
+var _moon: MeshInstance3D
+var _sun: MeshInstance3D
 var _stars: Node3D
 var _env: Environment
 var _player: Node
@@ -42,6 +44,36 @@ func _ready() -> void:
 	_limb.mesh = lm
 	_limb.material_override = lmat
 	add_child(_limb)
+	# —— 月球(earth-migration 贴图,384400km 真实距离) ——
+	_moon = MeshInstance3D.new()
+	var mm := SphereMesh.new()
+	mm.radius = 1737400.0
+	mm.height = 1737400.0 * 2.0
+	mm.radial_segments = 32
+	mm.rings = 16
+	var mmat := StandardMaterial3D.new()
+	var mtex := load("res://assets/textures/moon_2k.jpg")
+	if mtex != null:
+		mmat.albedo_texture = mtex
+	mmat.roughness = 1.0
+	_moon.mesh = mm
+	_moon.material_override = mmat
+	_moon.global_position = OrbitS.PLANET_C + Vector3(0.55, 0.12, 0.83).normalized() * 384400000.0
+	add_child(_moon)
+	# —— 太阳光斑(天boxed后太阳仍有源头) ——
+	_sun = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 9000000.0
+	sm.height = 18000000.0
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color(1.0, 0.93, 0.78)
+	smat.emission_enabled = true
+	smat.emission = Color(6.0, 5.2, 3.6)
+	_sun.mesh = sm
+	_sun.material_override = smat
+	_sun.global_position = Vector3(0.45, 0.35, -0.82).normalized() * 400000000.0
+	add_child(_sun)
 	# —— 星场 ——
 	_stars = Node3D.new()
 	add_child(_stars)
@@ -133,11 +165,12 @@ func _process(_d: float) -> void:
 	var mp: Vector3 = _player.get_master_position()
 	var origin: Vector3 = OriginRigS.instance.origin_offset if OriginRigS.instance != null else Vector3.ZERO
 	_earth.global_position = OrbitS.PLANET_C - origin
+	_moon.global_position = OrbitS.PLANET_C + Vector3(0.55, 0.12, 0.83).normalized() * 384400000.0 - origin
 	_limb.global_position = _earth.global_position
 	if _player is Node3D:
 		_stars.global_position = (_player as Node3D).global_position
 	var alt: float = (mp - OrbitS.PLANET_C).length() - OrbitS.PLANET_R
-	var space := clampf(alt / 90000.0, 0.0, 1.0)
+	var space := clampf((alt - 85000.0) / 15000.0, 0.0, 1.0)   # 过线(~100km)立即深空
 	if _env != null:
 		_env.background_energy_multiplier = clampf(1.0 - space, 0.02, 1.0)
 		_env.fog_density = 0.0001 * clampf(1.0 - space * 1.4, 0.0, 1.0)

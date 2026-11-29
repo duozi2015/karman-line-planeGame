@@ -35,28 +35,31 @@ func test_density_blend() -> void:
 
 ## 冲线证明:全加力垂直爬升,90s 内必须过 100km 且速度有余量(+1 马赫 ≈ 340m/s)
 func test_karman_climb_capability() -> void:
+	# 规格(用户定):8km 处 90° 仰角全加力火箭模式,15s 内冲过 100km
 	var m = FM.new()
-	m.state.position = Vector3(0, 0, 0)
+	m.state.position = Vector3(0, 8000.0, 0)
 	m.state.basis = Basis(Vector3.RIGHT, -PI / 2.0)   # 机头竖直向上(+Z→+Y)
-	m.state.velocity = Vector3(0, 140.0, 0)
-	# 配平:零攻角下 cm_pitch=0 → de = cm0/cm_de(否则 cm0 在大动压下 1s 内掀翻机头)
+	m.state.velocity = Vector3(0, 400.0, 0)
 	var pa: Dictionary = AERO.PARAMS
 	m.trim_elevator = float(pa["cm0"]) / float(pa["cm_de"])
 	var ci = CI.new()
 	ci.throttle = 1.0
 	ci.afterburner = true
 	var reached := false
+	var t_cross := 999.0
 	var v_at_karman := 0.0
-	for i in 900:   # dt=0.1 → 90s
+	for i in 400:   # dt=0.05 → 20s
 		ci.pitch = 0.0
-		m.step(ci, 0.1)
+		m.step(ci, 0.05)
 		if not reached and m.state.position.y >= Orbit.KARMAN:
 			reached = true
-			v_at_karman = m.state.velocity.y
+			t_cross = (i + 1) * 0.05
+			v_at_karman = m.state.velocity.length()
 			break
-	Harness.assert_true(reached, "90s 内冲过 100km 卡门线")
+	Harness.assert_true(reached, "火箭模式冲过 100km 卡门线")
 	if reached:
-		Harness.assert_true(v_at_karman > 1000.0, "过线速度 >1000m/s(余量 +1 马赫以上,实际 %.0f)" % v_at_karman)
+		Harness.assert_true(t_cross <= 15.5, "过线用时 ≤15s(实际 %.1fs)" % t_cross)
+		Harness.assert_true(v_at_karman > 3000.0, "过线速度 >3km/s(实际 %.0f)" % v_at_karman)
 
 
 ## 真空 RCS:气动失效后俯仰输入仍产生角速度(方向与气动拉杆一致)

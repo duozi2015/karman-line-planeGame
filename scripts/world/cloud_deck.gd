@@ -5,6 +5,7 @@
 extends Node3D
 
 const DECK_Y := 3200.0
+const OriginRigS = preload("res://scripts/world/origin_rig.gd")
 
 var _player: Node3D
 var _mi: MeshInstance3D
@@ -65,10 +66,11 @@ void fragment() {
 
 
 func _process(_d: float) -> void:
-	if _player != null and is_instance_valid(_player):
-		global_position = Vector3(_player.global_position.x, DECK_Y, _player.global_position.z)
+	if _player != null and is_instance_valid(_player) and _player.has_method("get_master_position"):
+		var mp: Vector3 = _player.get_master_position()
+		global_position = OriginRigS.to_local(Vector3(mp.x, DECK_Y, mp.z))
 		# 高度淡出:40-60km 以上云层隐去(太空看到的是行星,不是平面)
-		var alt := _player.global_position.y if _player is Node3D else 0.0
+		var alt := mp.y
 		var fade := 1.0 - clampf((alt - 40000.0) / 20000.0, 0.0, 1.0)
 		visible = fade > 0.02
 		if _mi != null:
