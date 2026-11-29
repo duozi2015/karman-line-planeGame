@@ -24,6 +24,7 @@ lod0_range = 128.0
 
 [sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_l60cf"]
 name = "RockyTerrain"
+id = 0
 albedo_texture = ExtResource("1_t2k6u")
 normal_texture = ExtResource("2_774sw")
 normal_depth = 0.8
@@ -35,6 +36,7 @@ uv_scale = 4.0
 mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_wqksh")])
 [sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_grass1"]
 name = "GrassField"
+id = 1
 albedo_texture = ExtResource("3_grass")
 normal_depth = 0.4
 ao_strength = 0.2

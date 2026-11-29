@@ -24,8 +24,8 @@ tonemap_mode = 3
 tonemap_exposure = 1.05
 fog_enabled = true
 fog_light_color = Color(0.62, 0.72, 0.88, 1)
-fog_density = 0.00018
-fog_sky_affect = 0.15
+fog_density = 0.0001
+fog_sky_affect = 0.1
 fog_height = 400
 fog_height_density = 0.05
 

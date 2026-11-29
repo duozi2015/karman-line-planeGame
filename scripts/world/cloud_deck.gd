@@ -46,10 +46,10 @@ void fragment() {
 	vec2 uv = UV * 220.0;
 	float n = fbm(uv + vec2(TIME * 0.008, TIME * 0.004));
 	float n2 = fbm(uv * 2.7 - vec2(TIME * 0.012, 0.0));
-	float c = smoothstep(0.42, 0.78, n * 0.72 + n2 * 0.42);
+	float c = smoothstep(0.52, 0.82, n * 0.66 + n2 * 0.40);
 	// 平面边缘淡出,消掉硬四边形边界
 	float edge = 1.0 - smoothstep(0.42, 0.5, max(abs(UV.x - 0.5), abs(UV.y - 0.5)));
-	float alpha = c * 0.62 * edge;
+	float alpha = c * 0.5 * edge;
 	vec3 sun_tint = vec3(1.0, 0.94, 0.88);
 	ALBEDO = mix(vec3(0.86, 0.90, 0.98), sun_tint, 0.35) ;
 	ALPHA = alpha;

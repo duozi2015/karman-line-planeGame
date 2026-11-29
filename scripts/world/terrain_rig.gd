@@ -24,6 +24,9 @@ func _ready() -> void:
 		terrain.set_material(mat)
 	var assets: Resource = load("res://assets/terrain_assets.tres")
 	if assets != null:
+		var tl: Array = assets.get_texture_list()
+		for i in tl.size():
+			(tl[i] as Terrain3DTextureAsset).set_id(i)   # 断言 id 与列表序一致,防棋盘格缺纹理
 		terrain.set_assets(assets)
 	# 碰撞:1=静态体(数值实测,若该枚举无效退回默认)
 	if terrain.get_collision_mode() == 0:
