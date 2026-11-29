@@ -223,31 +223,55 @@ func _build_ui() -> void:
 	root.add_child(_radar)
 	_radar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_radar.position = Vector2(-200, -170)
-	# —— 姿态球(底部中央) ——
+	# —— 姿态球(底部中央):显式锚点+偏移,不用 position(语义易踩坑) ——
 	_adi = Control.new()
-	_adi.custom_minimum_size = Vector2(200, 200)
 	_adi.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_adi.draw.connect(_draw_adi)
 	root.add_child(_adi)
-	_adi.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_adi.position = Vector2(-100, -250)
-	# —— 左高度带 / 右速度带 ——
+	_adi.anchor_left = 0.5
+	_adi.anchor_right = 0.5
+	_adi.anchor_top = 1.0
+	_adi.anchor_bottom = 1.0
+	_adi.offset_left = -110
+	_adi.offset_right = 110
+	_adi.offset_top = -270
+	_adi.offset_bottom = -50
+	# —— 左高度带 / 右速度带(垂直居中) ——
 	_alt_tape = Control.new()
 	_alt_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_alt_tape.draw.connect(_draw_alt_tape)
 	root.add_child(_alt_tape)
-	_alt_tape.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	_alt_tape.position = Vector2(30, -160)
+	_alt_tape.anchor_top = 0.5
+	_alt_tape.anchor_bottom = 0.5
+	_alt_tape.anchor_left = 0.0
+	_alt_tape.anchor_right = 0.0
+	_alt_tape.offset_left = 28
+	_alt_tape.offset_right = 120
+	_alt_tape.offset_top = -170
+	_alt_tape.offset_bottom = 170
 	_spd_tape = Control.new()
 	_spd_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_spd_tape.draw.connect(_draw_spd_tape)
 	root.add_child(_spd_tape)
-	_spd_tape.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	_spd_tape.position = Vector2(-130, -160)
-	# —— 区段/马赫(速度带下方) ——
+	_spd_tape.anchor_left = 1.0
+	_spd_tape.anchor_right = 1.0
+	_spd_tape.anchor_top = 0.5
+	_spd_tape.anchor_bottom = 0.5
+	_spd_tape.offset_left = -122
+	_spd_tape.offset_right = -10
+	_spd_tape.offset_top = -170
+	_spd_tape.offset_bottom = 170
+	# —— 区段/马赫(右速度带下方) ——
 	_region_lb = _label(root, 12, AMBER, F_MONO)
-	_region_lb.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	_region_lb.position = Vector2(-150, 150)
+	_region_lb.anchor_left = 1.0
+	_region_lb.anchor_right = 1.0
+	_region_lb.anchor_top = 0.5
+	_region_lb.anchor_bottom = 0.5
+	_region_lb.offset_left = -180
+	_region_lb.offset_right = -20
+	_region_lb.offset_top = 178
+	_region_lb.offset_bottom = 220
+	_region_lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 
 # ---------- 绘制 ----------
