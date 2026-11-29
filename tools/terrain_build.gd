@@ -81,7 +81,8 @@ func _process(_d: float) -> bool:
 					pts += 1
 	var dt := (Time.get_ticks_usec() - t0) / 1_000_000.0
 	print("BUILD: %d points in %.1fs" % [pts, dt])
-	d.save_directory(DATA_DIR)
+	DirAccess.make_dir_recursive_absolute(DATA_DIR)
+	d.save_directory(DATA_DIR)   # 返回 void,成败以文件落盘为准
 	print("BUILD: peak≈%.0f h(0,0)=%.0f regions=%d saved -> %s" % [
 			d.get_height(Vector3(-8000, 0, -8000)), d.get_height(Vector3(0, 0, 0)),
 			d.get_region_count(), DATA_DIR])

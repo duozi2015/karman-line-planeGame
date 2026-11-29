@@ -80,6 +80,10 @@ func _tree_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# 干(八棱柱简化:细长盒 4 面)
+	var vm := StandardMaterial3D.new()
+	vm.vertex_color_use_as_albedo = true
+	vm.roughness = 0.85
+	st.set_material(vm)
 	var trunk_c := Color(0.32, 0.22, 0.14)
 	var leaf_c := Color(0.16, 0.34, 0.16)
 	var top_c := Color(0.20, 0.42, 0.18)

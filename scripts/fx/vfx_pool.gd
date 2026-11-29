@@ -31,7 +31,7 @@ func acquire_tracer() -> MeshInstance3D:
 		mi.material_override = _mat
 		mi.top_level = true   # 顶点是世界坐标,不受玩家位移继承
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+		add_child(mi)   # 仅新建时挂一次,复用不重复挂
 	mi.visible = true
 	return mi
 
