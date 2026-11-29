@@ -49,6 +49,7 @@ func _process(_delta: float) -> bool:
 		Input.action_press("gun")
 	else:
 		Input.action_release("gun")
+		Input.action_press("afterburner")   # T-space:巡航段加力链覆盖
 
 	var p := _player.global_position
 	if not is_finite(p.x + p.y + p.z):
