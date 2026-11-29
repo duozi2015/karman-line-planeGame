@@ -126,6 +126,7 @@ func _build_trees() -> void:
 
 func mv_mesh(mm: MultiMesh) -> void:
 	mm.mesh = _tree_mesh()
+	mm.instance_count = TREE_COUNT   # 先分配容量,否则 set_instance_transform 全部越界
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261128
 	var placed := 0
@@ -169,6 +170,7 @@ func _build_stones() -> void:
 	mat.albedo_color = Color(0.38, 0.38, 0.36)
 	mat.roughness = 0.9
 	mm.mesh = mesh
+	mm.instance_count = STONE_COUNT   # 先分配容量
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = mat
