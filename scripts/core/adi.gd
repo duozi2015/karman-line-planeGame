@@ -44,7 +44,7 @@ static func layout(pitch_deg: float, roll_deg: float, r: float) -> Dictionary:
 	# 俯仰梯刻度(±30 内每 10°,球系绘制)
 	var marks := []
 	for m in [-30.0, -20.0, -10.0, 10.0, 20.0, 30.0]:
-		var y := H - m * ppd
+		var y: float = H - m * ppd
 		if absf(y) < r * 0.92:
 			marks.append({"y": y, "deg": m})
 	return {"line": line, "marks": marks, "ground_arc": ground_arc, "ppd": ppd, "H": H}
