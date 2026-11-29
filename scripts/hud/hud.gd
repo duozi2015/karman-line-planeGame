@@ -419,7 +419,7 @@ func _draw_adi() -> void:
 	# 地平线 + 俯仰梯(球系,随滚转)
 	_adi.draw_line(L["line"][0], L["line"][1], Color.WHITE, 2.0)
 	for m in L["marks"]:
-		var y: float = m["y"]
+		var y: float = float(m["y"])
 		var w := 26.0 if int(m["deg"]) % 20 == 10 else 40.0
 		_adi.draw_line(Vector2(-w, y), Vector2(w, y), Color(1, 1, 1, 0.75), 1.2)
 		_adi.draw_string(F_MONO, Vector2(w + 4, y + 4), str(absi(int(m["deg"]))), HORIZONTAL_ALIGNMENT_LEFT, 30, 10, Color(1, 1, 1, 0.6))
@@ -451,7 +451,7 @@ func _draw_alt_tape() -> void:
 	for k in range(first, last + 1):
 		if k < 0:
 			continue
-		var y := mid + (float(k) - alt_km) * px_per_km
+		var y: float = mid + (float(k) - alt_km) * px_per_km
 		var major := k % 5 == 0
 		_alt_tape.draw_line(Vector2(cx - (12 if major else 6), y), Vector2(cx, y), ICE_DIM, 1.2)
 		if major:
@@ -472,7 +472,7 @@ func _draw_spd_tape() -> void:
 	if _spd_tape == null or _player == null:
 		return
 	var snap: Dictionary = _player.get_snapshot()
-	var spd := snap.get("speed_ms", 0.0)
+	var spd: float = snap.get("speed_ms", 0.0)
 	var sz := _spd_tape.size
 	var cx := 56.0
 	var mid := sz.y / 2.0
@@ -483,7 +483,7 @@ func _draw_spd_tape() -> void:
 	var last := int(ceil((spd + sz.y / 2.0 / px_per) / step) * step)
 	var k := first
 	while k <= last:
-		var y := mid + (float(k) - spd) * px_per
+		var y: float = mid + (float(k) - spd) * px_per
 		var major := k % 100 == 0
 		_spd_tape.draw_line(Vector2(cx, y), Vector2(cx + (12 if major else 6), y), ICE_DIM, 1.2)
 		if major:
