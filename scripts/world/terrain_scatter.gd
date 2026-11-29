@@ -27,7 +27,8 @@ func _ready() -> void:
 
 
 func canyon_x(z: float) -> float:
-	return 600.0 * sin(z * 0.0009) + 380.0 * sin(z * 0.00031 + 1.7)
+	return 600.0 * sin(z * 0.0009) + 380.0 * sin(z * 0.00031 + 1.7) \
+			+ 260.0 * sin(z * 0.0021 + 0.6)
 
 
 func height_at(x: float, z: float) -> float:

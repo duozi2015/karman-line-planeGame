@@ -41,8 +41,15 @@ def fbm(nx, nz, octaves=5, freq=1.0, seed=0):
 
 
 def canyon_x(z_m):
-    """主峡谷中心线(米),z 为世界坐标"""
-    return 600.0 * np.sin(z_m * 0.0009) + 380.0 * np.sin(z_m * 0.00031 + 1.7)
+    """主峡谷中心线(米):三重蜿蜒,避免直线感"""
+    return (600.0 * np.sin(z_m * 0.0009)
+            + 380.0 * np.sin(z_m * 0.00031 + 1.7)
+            + 260.0 * np.sin(z_m * 0.0021 + 0.6))
+
+
+def branch_x(z_m):
+    """支谷中心线:错开方位与相位,平行感破除"""
+    return -1400.0 + 420.0 * np.sin(z_m * 0.00063 + 2.9) + 180.0 * np.sin(z_m * 0.0017 + 1.1)
 
 
 def build():
@@ -62,15 +69,19 @@ def build():
     # --- 主峡谷走廊:挖到 ~70m 河床,两岸留陡壁 ---
     cx = canyon_x(zm)
     d = np.abs(xm - cx)
-    w = 210.0        # 半宽
-    carve = np.clip(1.0 - (d / w) ** 2, 0, 1)
-    carve = carve ** 1.3
-    h = base * (1 - carve) + 70.0 * carve
-    # 支谷(斜向汇入):中心线绕原点一支
-    cx2 = -500.0 + 300.0 * np.sin(zm * 0.0012 + 2.4)
+    w = 230.0        # 半宽
+    # U 形剖面:谷底平坦段短、两坡 cos 曲线
+    t = np.clip(d / w, 0, 1)
+    carve = np.cos(t * np.pi / 2) ** 1.4
+    floor = 70.0 + 26.0 * np.sin(zm * 0.0013 + 2.0)   # 河床起伏
+    h = base * (1 - carve) + floor * carve
+    # 支谷:独立蜿蜒、谷底更高更窄
+    cx2 = branch_x(zm)
     d2 = np.abs(xm - cx2)
-    carve2 = np.clip(1.0 - (d2 / 120.0) ** 2, 0, 1) ** 1.2
-    h = h * (1 - carve2) + 90.0 * carve2
+    t2 = np.clip(d2 / 150.0, 0, 1)
+    carve2 = np.cos(t2 * np.pi / 2) ** 1.5
+    floor2 = 150.0 + 20.0 * np.sin(zm * 0.0019 + 1.2)
+    h = h * (1 - carve2) + floor2 * carve2
 
     # --- 溪床:主峡谷正中再挖 6m 深细槽(水面 ribbon 会盖在上面) ---
     stream = np.clip(1.0 - (d / 18.0) ** 2, 0, 1)
