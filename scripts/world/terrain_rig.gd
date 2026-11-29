@@ -16,6 +16,11 @@ func _ready() -> void:
 	terrain.set_vertex_spacing(6.0)   # spacing 不随数据持久化,必须显式重设
 	var mat: Resource = load("res://assets/terrain_material.tres")
 	if mat != null:
+		mat.set_auto_shader(true)
+		mat.set_show_checkered(false)
+		mat.set_show_grey(false)
+		mat.set_show_colormap(false)
+		mat.set_show_control_texture(false)
 		terrain.set_material(mat)
 	var assets: Resource = load("res://assets/terrain_assets.tres")
 	if assets != null:

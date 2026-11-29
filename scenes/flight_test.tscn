@@ -26,8 +26,8 @@ fog_enabled = true
 fog_light_color = Color(0.62, 0.72, 0.88, 1)
 fog_density = 0.00018
 fog_sky_affect = 0.15
-fog_height = 900
-fog_height_density = 0.4
+fog_height = 400
+fog_height_density = 0.05
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
 size = Vector2(40000, 40000)

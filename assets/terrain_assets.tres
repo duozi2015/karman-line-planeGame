@@ -2,6 +2,7 @@
 
 [ext_resource type="Texture2D" uid="uid://cj843c5314yj8" path="res://assets/textures/rocky_terrain_02_diff_1k.jpg" id="1_t2k6u"]
 [ext_resource type="Texture2D" uid="uid://bc3tg0ewgi4mv" path="res://assets/textures/rocky_terrain_02_nor_gl_1k.png" id="2_774sw"]
+[ext_resource type="Texture2D" path="res://assets/textures/grass_albedo.png" id="3_grass"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_55svc"]
 transparency = 4
@@ -28,8 +29,16 @@ normal_texture = ExtResource("2_774sw")
 normal_depth = 0.8
 ao_strength = 0.4
 roughness = 0.9
-uv_scale = 2.0
+uv_scale = 4.0
 
 [resource]
 mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_wqksh")])
-texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_l60cf")])
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_grass1"]
+name = "GrassField"
+albedo_texture = ExtResource("3_grass")
+normal_depth = 0.4
+ao_strength = 0.2
+roughness = 1.0
+uv_scale = 3.0
+
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_l60cf"), SubResource("Terrain3DTextureAsset_grass1")])

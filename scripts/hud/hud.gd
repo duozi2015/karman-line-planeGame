@@ -217,11 +217,6 @@ func _build_ui() -> void:
 	root.add_child(_radar)
 	_radar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_radar.position = Vector2(-200, -170)
-	# kbd 提示
-	var hint := _label(root, 11, ICE_DIM, F_MONO)
-	hint.text = "CLICK gun · RCLICK missile · F flare · TAB target · V view · ESC pause"
-	hint.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hint.position = Vector2(-210, -46)
 
 
 # ---------- 绘制 ----------
