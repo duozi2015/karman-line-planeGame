@@ -46,7 +46,10 @@ func step(inputs, dt: float) -> void:
 	var v_body: Vector3 = st.basis.inverse() * st.velocity
 	var alpha: float = atan2(-v_body.y, v_body.z)  # 抬头为正
 	var beta: float = atan2(v_body.x, v_body.z)    # 右侧来流为正
-	var q: float = ATM.dynamic_pressure(st.position.y, speed)
+	# 高度 = 到地心的距离 − 行星半径。不能图省事读 position.y:那只是"地形坪正上方"的高度,
+	# 飞到星球别处(比如同步轨道环边)时 y 和真实高度能差一万公里。
+	var alt: float = ORB.altitude(st.position)
+	var q: float = ATM.dynamic_pressure(alt, speed)
 
 	var cl_val: float = AERO.cl(alpha)
 	var cd_val: float = AERO.cd(alpha, cl_val)
@@ -164,8 +167,8 @@ func _apply_surfaces(inputs, speed: float, alpha: float, beta: float, q: float, 
 func get_debug_snapshot() -> Dictionary:
 	return {
 		"speed_ms": _speed,
-		"ias_ms": _speed * sqrt(ATM.density(state.position.y) / ATM.RHO0),
-		"altitude_m": state.position.y,
+		"ias_ms": _speed * sqrt(ATM.density(ORB.altitude(state.position)) / ATM.RHO0),
+		"altitude_m": ORB.altitude(state.position),
 		"alpha_deg": rad_to_deg(_alpha),
 		"beta_deg": rad_to_deg(_beta),
 		"load_factor": _g_vert,

@@ -62,6 +62,22 @@ func test_karman_climb_capability() -> void:
 		Harness.assert_true(v_at_karman > 3000.0, "过线速度 >3km/s(实际 %.0f)" % v_at_karman)
 
 
+## 回归:快照高度必须是到地心的距离,不能读 position.y —— 飞到星球别处(同步轨道环边)时
+## y 和真实高度能差一万公里(HUD 高度带 / 相机远面 / 动压全都跟着错)
+func test_snapshot_altitude_is_radial_anywhere_on_the_planet() -> void:
+	var m = FM.new()
+	var alt := 20000000.0
+	m.state.position = Orbit.PLANET_C + Vector3(0.5, 0.8, 0.331).normalized() * (Orbit.PLANET_R + alt)
+	m.state.velocity = Vector3(0, 0, 3000.0)
+	m.step(CI.new(), 0.01)
+	var snap: Dictionary = m.get_debug_snapshot()
+	var got: float = snap.get("altitude_m", -1.0)
+	Harness.assert_almost_eq(got, alt, 100.0, "星球别处的快照高度 = 到地心的距离(实际 %.0f)" % got)
+	Harness.assert_true(absf(m.state.position.y - alt) > 5000000.0, "对照:此处 position.y 与真实高度相差上千公里")
+	var ias: float = snap.get("ias_ms", 1.0)
+	Harness.assert_true(ias < 1.0, "两万公里高空没有表速(实际 %.3f)" % ias)
+
+
 ## 真空 RCS:气动失效后俯仰输入仍产生角速度(方向与气动拉杆一致)
 func test_vacuum_rcs_control() -> void:
 	var m = FM.new()

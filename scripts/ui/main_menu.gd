@@ -11,6 +11,7 @@ var _msub: Label
 
 
 func _ready() -> void:
+	GameSession.clear_spawn_override()   # --space 等出生预设只对启动后第一次出击生效
 	_model_idx = maxi(MODEL_ORDER.find(GameSession.selected_model), 0)
 	var bg := ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)

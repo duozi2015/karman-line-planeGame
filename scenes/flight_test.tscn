@@ -1,4 +1,4 @@
-[gd_scene load_steps=18 format=3]
+[gd_scene load_steps=20 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
 [ext_resource type="Script" path="res://scripts/camera/chase_cam.gd" id="2_cam"]
@@ -11,10 +11,13 @@
 [ext_resource type="Script" path="res://scripts/world/cloud_deck.gd" id="9_cloud"]
 [ext_resource type="Script" path="res://scripts/world/origin_rig.gd" id="10_origin"]
 [ext_resource type="Script" path="res://scripts/world/space_rig.gd" id="11_space"]
+[ext_resource type="Resource" path="res://assets/terrain_material.tres" id="12_tmat"]
+[ext_resource type="Resource" path="res://assets/terrain_assets.tres" id="13_tassets"]
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
 sky_horizon_color = Color(0.68, 0.78, 0.88, 1)
-ground_horizon_color = Color(0.68, 0.78, 0.88, 1)
+ground_horizon_color = Color(0.62, 0.72, 0.88, 1)
+ground_bottom_color = Color(0.62, 0.72, 0.88, 1)
 
 [sub_resource type="Sky" id="sky"]
 sky_material = SubResource("sky_mat")
@@ -55,12 +58,16 @@ shadow_enabled = true
 [node name="Env" type="WorldEnvironment" parent="."]
 environment = SubResource("env")
 
-[node name="Terrain" type="Terrain3D" parent="."]
+[node name="TerrainAnchor" type="Node3D" parent="."]
 
-[node name="TerrainRig" type="Node" parent="Terrain"]
+[node name="Terrain" type="Terrain3D" parent="TerrainAnchor"]
+material = ExtResource("12_tmat")
+assets = ExtResource("13_tassets")
+
+[node name="TerrainRig" type="Node" parent="TerrainAnchor/Terrain"]
 script = ExtResource("7_rig")
 
-[node name="Scatter" type="Node" parent="Terrain"]
+[node name="Scatter" type="Node" parent="TerrainAnchor/Terrain"]
 script = ExtResource("8_scatter")
 
 [node name="CloudDeck" type="Node3D" parent="."]
@@ -73,23 +80,23 @@ script = ExtResource("10_origin")
 script = ExtResource("11_space")
 
 [node name="Player" parent="." instance=ExtResource("1_player")]
-terrain_path = NodePath("../Terrain")
+terrain_path = NodePath("../TerrainAnchor/Terrain")
 
 [node name="ChaseCam" type="Camera3D" parent="."]
 current = true
 script = ExtResource("2_cam")
 target_path = NodePath("../Player")
 
-[node name="Drone1" parent="." instance=ExtResource("3_drone")]
+[node name="Drone1" parent="." groups=["world_anchor"] instance=ExtResource("3_drone")]
 position = Vector3(900, 2150, 1600)
 
-[node name="Drone2" parent="." instance=ExtResource("3_drone")]
+[node name="Drone2" parent="." groups=["world_anchor"] instance=ExtResource("3_drone")]
 position = Vector3(-1400, 2350, 1000)
 
-[node name="Drone3" parent="." instance=ExtResource("3_drone")]
+[node name="Drone3" parent="." groups=["world_anchor"] instance=ExtResource("3_drone")]
 position = Vector3(500, 1950, -1800)
 
-[node name="Drone4" parent="." instance=ExtResource("3_drone")]
+[node name="Drone4" parent="." groups=["world_anchor"] instance=ExtResource("3_drone")]
 position = Vector3(1800, 2500, -600)
 
 [node name="Radio" type="Node" parent="."]

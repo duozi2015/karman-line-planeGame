@@ -439,18 +439,19 @@ func _draw_adi() -> void:
 		var all_ground: bool = absf(H) >= r
 		var gcol := Color(0.42, 0.31, 0.17, 0.9)
 		var scol := Color(0.52, 0.72, 0.95, 0.85)
-		_adi.draw_circle(c, r, gcol if all_ground and H > 0 else scol)
+		# draw_set_transform 已把坐标系平移到球心,之后的顶点都以球心为原点 —— 再加 c 就画到球外去了
+		# (曾表现为屏幕底部偏右多出一个棕色半圆,球里却没有地面区)
+		_adi.draw_circle(Vector2.ZERO, r, gcol if all_ground and H > 0 else scol)
 	else:
 		var a0: float = ga[0]
 		var a1: float = ga[1]
 		var pts := PackedVector2Array()
-		pts.append(c)
+		pts.append(Vector2.ZERO)   # 球心即原点(见上)
 		var steps := 40
 		for k in steps + 1:
 			var a: float = a0 + (a1 - a0) * k / steps
-			pts.append(c + Vector2(cos(a), sin(a)) * r)
+			pts.append(Vector2(cos(a), sin(a)) * r)
 		_adi.draw_colored_polygon(pts, Color(0.42, 0.31, 0.17, 0.9))
-		_adi.draw_circle(c, r, Color(0.52, 0.72, 0.95, 0.0))
 	# 地平线 + 俯仰梯(球系,随滚转)
 	_adi.draw_line(L["line"][0], L["line"][1], Color.WHITE, 2.0)
 	for m in L["marks"]:
@@ -480,20 +481,23 @@ func _draw_alt_tape() -> void:
 	var px_per_km := 30.0
 	var snap_a: Dictionary = _player.get_snapshot()
 	var alt_km: float = float(snap_a.get("altitude_m", _player.global_position.y)) / 1000.0   # master 高度(rebase 安全)
+	# 刻度单位:万公里级(月球以远)切到 Mm,否则 6 位标签塞不进刻度带
+	var unit_km := 1000.0 if alt_km >= 10000.0 else 1.0
+	var shown: float = alt_km / unit_km
 	_alt_tape.draw_line(Vector2(cx, 0), Vector2(cx, sz.y), GLASS_LINE, 1.2)
-	var step := 1.0   # km 刻度
-	var first := int(floor(alt_km - sz.y / 2.0 / px_per_km))
-	var last := int(ceil(alt_km + sz.y / 2.0 / px_per_km))
+	var first := int(floor(shown - sz.y / 2.0 / px_per_km))
+	var last := int(ceil(shown + sz.y / 2.0 / px_per_km))
 	for k in range(first, last + 1):
 		if k < 0:
 			continue
-		var y: float = mid + (float(k) - alt_km) * px_per_km
+		var y: float = mid + (float(k) - shown) * px_per_km
 		var major := k % 5 == 0
 		_alt_tape.draw_line(Vector2(cx - (12 if major else 6), y), Vector2(cx, y), ICE_DIM, 1.2)
-		if major:
+		# 整刻度标签不许压到当前值框上(高度恰好过整刻度时曾叠成 "30 300.0")
+		if major and absf(y - mid) > 14.0:
 			_alt_tape.draw_string(F_MONO, Vector2(cx - 66, y + 4), "%d" % k, HORIZONTAL_ALIGNMENT_LEFT, 44, 11, ICE_DIM)
-	# 卡门线标记
-	var ky := mid + (100.0 - alt_km) * px_per_km
+	# 卡门线标记(100km)
+	var ky := mid + (100.0 / unit_km - shown) * px_per_km
 	if ky > -20 and ky < sz.y + 20:
 		_alt_tape.draw_line(Vector2(cx - 46, ky), Vector2(cx + 12, ky), AMBER, 1.6)
 		_alt_tape.draw_string(F_MONO, Vector2(cx - 46, ky - 5), "KARMAN 100", HORIZONTAL_ALIGNMENT_LEFT, 100, 10, AMBER)
@@ -501,7 +505,7 @@ func _draw_alt_tape() -> void:
 	_alt_tape.draw_polygon(
 		PackedVector2Array([Vector2(cx - 56, mid - 12), Vector2(cx + 6, mid - 12), Vector2(cx + 6, mid + 12), Vector2(cx - 56, mid + 12)]),
 		PackedColorArray([GLASS_BG]))
-	_alt_tape.draw_string(F_ORBITRON, Vector2(cx - 50, mid + 5), "%4.1f" % alt_km, HORIZONTAL_ALIGNMENT_LEFT, 60, 15, Color.WHITE)
+	_alt_tape.draw_string(F_ORBITRON, Vector2(cx - 50, mid + 5), "%4.1f" % shown, HORIZONTAL_ALIGNMENT_LEFT, 60, 15, Color.WHITE)
 
 
 func _draw_spd_tape() -> void:

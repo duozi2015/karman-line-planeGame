@@ -16,6 +16,7 @@ var _stream_mat: ShaderMaterial
 
 
 func _ready() -> void:
+	add_to_group("terrain_scatter")   # 高空(>12km)由 space_rig 隐藏:亚像素闪点
 	_terrain = get_parent() as Terrain3D
 	if _terrain == null:
 		push_error("TerrainScatter 必须挂在 Terrain3D 下")

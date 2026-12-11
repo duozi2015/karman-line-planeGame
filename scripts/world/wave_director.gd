@@ -21,6 +21,9 @@ var _running := false
 func _ready() -> void:
 	add_to_group("wave_director")
 	_player = get_node_or_null(player_path) as Node3D
+	if GameSession.spawn_space:
+		set_process(false)   # --space 观景模式:只看太空,不刷敌机
+		return
 	call_deferred("start")
 
 

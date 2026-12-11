@@ -9,10 +9,40 @@ var selected_model := "f16"
 var invert_pitch := false
 var master_volume := 0.85
 
+## 出生预设(启动参数,一次性):bash tools/run_flight.sh --space [高度km | ring]
+## → 首次进飞行场景直接刷在轨道上(默认 300km 近地轨道;ring = 同步轨道大圆环旁,正对 0 号枢纽站);
+## 回主菜单即清除(clear_spawn_override)。
+var spawn_space := false
+var spawn_alt_km := 0.0
+var spawn_ring := false
+
 
 func _ready() -> void:
+	_parse_spawn_args()
 	load_cfg()
 	apply_volume()
+
+
+func _parse_spawn_args() -> void:
+	var args := OS.get_cmdline_user_args()
+	for i in args.size():
+		var a: String = args[i]
+		if a == "--space" or a.begins_with("--space="):
+			spawn_space = true
+			var v := a.trim_prefix("--space=")
+			if a == "--space":
+				v = ""   # 光杆 --space 的高度在下一个参数里;trim_prefix 对它不起作用(旧实现把 "--space" 当高度 → 永远是默认值)
+			if v == "" and i + 1 < args.size():
+				v = args[i + 1]
+			spawn_ring = v == "ring"
+			spawn_alt_km = 0.0 if spawn_ring else maxf(float(v), 0.0)
+
+
+## 回到主菜单时调用:出生预设只对启动后的第一次出击生效
+func clear_spawn_override() -> void:
+	spawn_space = false
+	spawn_alt_km = 0.0
+	spawn_ring = false
 
 
 func set_model(id: String) -> void:

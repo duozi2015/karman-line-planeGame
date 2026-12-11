@@ -10,6 +10,7 @@ extends RigidBody3D
 const FM = preload("res://scripts/core/flight_model.gd")
 const OriginRigS = preload("res://scripts/world/origin_rig.gd")
 const OrbitS = preload("res://scripts/core/orbit.gd")
+const OrbitStruct = preload("res://scripts/core/orbit_structures.gd")
 const CI = preload("res://scripts/core/control_inputs.gd")
 const DamageModel = preload("res://scripts/core/damage.gd")
 
@@ -20,6 +21,7 @@ const SPAWN_SPEED := 250.0
 const SPAWN_THROTTLE := 0.326
 const CRUISE_TRIM_DE := 0.081
 const RESPAWN_ALT := 2000.0
+const SPAWN_SPACE_ALT := 300000.0   # --space 默认高度:300km 近地轨道(LOW ORBIT)
 
 var model = FM.new()
 var damage = DamageModel.new()
@@ -133,13 +135,30 @@ func _ensure_input_actions() -> void:
 
 
 func _setup_spawn() -> void:
-	model.state.position = Vector3(0, SPAWN_ALT, 0)
-	model.state.basis = Basis(Vector3.RIGHT, -SPAWN_ALPHA)  # 抬头 1.42°
-	model.state.velocity = Vector3(0, 0, SPAWN_SPEED)
-	model.state.angular_velocity = Vector3.ZERO
+	var st = model.state
+	if GameSession.spawn_space:
+		# --space:近地轨道出生。机头沿 +Z 与地平线平行,速度取该高度圆轨道切向速度,
+		# 引擎怠速(纯惯性滑行)——重生也回太空,直到回主菜单清除预设。
+		if GameSession.spawn_ring:
+			# --space ring:同步轨道大圆环旁,机头正对 0 号枢纽站,沿环以同步轨道速度飞(几何见 orbit_structures.gd)
+			var tf: Transform3D = OrbitStruct.ring_spawn_master()
+			st.position = tf.origin
+			st.basis = tf.basis
+			st.velocity = OrbitStruct.ring_spawn_velocity()
+		else:
+			var alt: float = GameSession.spawn_alt_km * 1000.0 if GameSession.spawn_alt_km > 0.0 else SPAWN_SPACE_ALT
+			st.position = Vector3(0, alt, 0)
+			st.basis = Basis.IDENTITY
+			st.velocity = Vector3(0, 0, sqrt(OrbitS.GM / (OrbitS.PLANET_R + alt)))
+		_throttle = 0.0
+	else:
+		st.position = Vector3(0, SPAWN_ALT, 0)
+		st.basis = Basis(Vector3.RIGHT, -SPAWN_ALPHA)  # 抬头 1.42°
+		st.velocity = Vector3(0, 0, SPAWN_SPEED)
+	st.angular_velocity = Vector3.ZERO
 	model.trim_elevator = CRUISE_TRIM_DE  # 配平舵：手放开能稳高度
-	global_transform = Transform3D(model.state.basis, model.state.position)
-	linear_velocity = model.state.velocity
+	global_transform = Transform3D(st.basis, OriginRigS.to_local(st.position))
+	linear_velocity = st.velocity
 
 
 func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
@@ -157,10 +176,9 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 	var g_h := -1e9
 	if _terrain_data != null and _terrain != null:
 		g_h = _terrain_data.get_height((get_parent() as Node3D).global_position)
-	if model.state.position.y < maxf(g_h + 2.5, 1.0):
-		_setup_spawn()
-	# 行星护栏:太空层撞进地球(远离地形图时)
-	if (model.state.position - OrbitS.PLANET_C).length() < OrbitS.PLANET_R + 3.0:
+	# 判据用"到地心的距离 − 半径",不能用 position.y:y 只是地形坪正上方的高度,飞到星球背面
+	# (master y < 0)时会被当成坠地拉回出生点。在地形坪上空两者相等;远离地形坪时阈值退回 1m = 行星护栏。
+	if OrbitS.altitude(model.state.position) < maxf(g_h + 2.5, 1.0):
 		_setup_spawn()
 
 	var dt: float = s.step

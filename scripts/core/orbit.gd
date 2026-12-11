@@ -16,8 +16,13 @@ static func gravity_at(pos: Vector3) -> Vector3:
 	return r_vec * (-GM / (r * r * r))
 
 
+## 离地高度 = 到地心的距离 − 行星半径。**全程 double**:Vector3 的运算是 float32,
+## (R + y)² ≈ 4e16 在 float32 里 ulp 有 ±0.25m,贴地判定会抖;这里 HUD / 相机远面 / 动压 / 坠地判定全都靠它。
 static func altitude(pos: Vector3) -> float:
-	return (pos - PLANET_C).length() - PLANET_R
+	var dx := float(pos.x)
+	var dy := float(pos.y) + PLANET_R
+	var dz := float(pos.z)
+	return sqrt(dx * dx + dy * dy + dz * dz) - PLANET_R
 
 
 ## 大气作用比(1=全气动,0=真空):密度比 ρ/ρ0

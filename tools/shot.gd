@@ -1,0 +1,236 @@
+# res://tools/shot.gd
+## 开发截图(真渲染器):加载 flight 场景,跑 N 帧后把视口存成 PNG 退出。
+## 无头 dummy 渲染器出不了画面 → 必须带窗口跑;run_shot.sh 负责小窗 + 静音 + 自动退出。
+## 用法:bash tools/run_shot.sh [--space] [--alt=300] [--frames=45] [--out=/abs/x.png] [--cam=yaw,pitch]
+##   --cam   自由机位(站在玩家位置看):yaw=方位角(0=机头前方,正值向右),pitch=仰角;省略=追尾相机
+##   --out   PNG 绝对路径;省略则存 user://shots/ 并打印路径
+##   --hud=0 隐藏 HUD(只看 3D 场景)   --hide=名1,名2 隐藏场景根下这些节点(排查用)
+##   --teleport=高度m  第 4 帧把机体 master 高度瞬移到该值(触发浮动原点 rebase 的爬升路径复现)
+##   --pos=x,y,z     第 4 帧把机体瞬移到任意 master 坐标、速度清零(看轨道设施用;配合 --cam 取景)
+##   --probe          每 10 帧打一行 master 位置 / 速度 / 高度,结束时打印 ISS / 哈勃的位置
+##   SHOT_PERF=1      关垂直同步、不限帧,审计行里报后 40 帧的平均帧耗时与 draw call / 三角形数(粗测,受机器负载影响)
+##   其余 --space/--alt 原样交给游戏(GameSession 解析),截的就是玩家实际看到的画面。
+
+extends SceneTree
+
+const OrbitS = preload("res://scripts/core/orbit.gd")
+
+var _f := 0
+var _frames := 45
+var _out := ""
+var _cam := Vector2(INF, INF)
+var _world: Node = null
+var _hud := true
+var _hide: PackedStringArray = []
+var _teleport := 0.0
+var _pos := Vector3(INF, INF, INF)
+var _perf := false
+var _perf_t0 := 0
+var _free_cam: Camera3D
+var _probe := false
+var _far := 0.0
+var _near := 0.0
+var _noshadow := false
+var _back := 0.0
+
+
+func _init() -> void:
+	# 不抢键盘焦点(否则会吃掉用户正在敲的字,字里的 W/A/S/D/空格还会反过来操纵飞机)
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			_out = a.get_slice("=", 1)
+		elif a.begins_with("--frames="):
+			_frames = maxi(int(a.get_slice("=", 1)), 4)
+		elif a.begins_with("--cam="):
+			var p := a.get_slice("=", 1).split(",")
+			if p.size() >= 2:
+				_cam = Vector2(float(p[0]), float(p[1]))
+		elif a.begins_with("--back="):
+			_back = float(a.get_slice("=", 1))
+		elif a == "--noshadow":
+			_noshadow = true
+		elif a.begins_with("--near="):
+			_near = float(a.get_slice("=", 1))
+		elif a.begins_with("--far="):
+			_far = float(a.get_slice("=", 1))
+		elif a == "--probe":
+			_probe = true
+		elif a == "--perf":
+			_perf = true
+		elif a == "--hud=0":
+			_hud = false
+		elif a.begins_with("--hide="):
+			_hide = a.get_slice("=", 1).split(",")
+		elif a.begins_with("--teleport="):
+			_teleport = float(a.get_slice("=", 1))
+		elif a.begins_with("--pos="):
+			var q := a.get_slice("=", 1).split(",")
+			if q.size() == 3:
+				_pos = Vector3(float(q[0]), float(q[1]), float(q[2]))
+
+
+func _process(_delta: float) -> bool:
+	_f += 1
+	# 无人值守:每帧松开全部 action,屏蔽真实键鼠对画面的干扰
+	for a in InputMap.get_actions():
+		if Input.is_action_pressed(a):
+			Input.action_release(a)
+	if _f == 1:
+		# 窗口尺寸显式钉死(--resolution 偶发不生效时窗口会按屏幕原生分辨率全屏弹出)
+		var rs := OS.get_environment("SHOT_RES").split("x")
+		if rs.size() == 2:
+			DisplayServer.window_set_size(Vector2i(int(rs[0]), int(rs[1])))
+		_perf = OS.get_environment("SHOT_PERF") == "1"
+		if _perf:
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+			Engine.max_fps = 0
+		var scn: PackedScene = load("res://scenes/flight_test.tscn")
+		if scn == null:
+			printerr("SHOT FAIL: flight_test.tscn 加载失败")
+			quit(1)
+			return true
+		_world = scn.instantiate()
+		root.add_child(_world)
+		if not _hud:
+			(_world.get_node_or_null("HUD") as CanvasLayer).visible = false
+		for h in _hide:
+			var n := _world.get_node_or_null(NodePath(h))
+			if n != null:
+				if n is Node3D:
+					(n as Node3D).visible = false
+				elif n is CanvasLayer:
+					(n as CanvasLayer).visible = false
+				n.process_mode = Node.PROCESS_MODE_DISABLED
+		return false
+	if _f == 4 and _teleport > 0.0:
+		var tp := _world.get_node_or_null("Player")
+		tp.model.state.position.y = _teleport
+		tp.model.state.velocity = Vector3(0, 0, 400)
+	if _f == 4 and _pos.x != INF:
+		var tq := _world.get_node_or_null("Player")
+		tq.model.state.position = _pos
+		tq.model.state.velocity = Vector3.ZERO
+	if _f == 8 and _cam.x != INF:
+		_place_free_cam()
+	if _f == 40 and _back > 0.0:
+		var tb := _world.get_node_or_null("Player")
+		tb.model.state.position.y = _back
+		tb.model.state.velocity = Vector3(0, 0, 250)
+	if _f == 9 and _noshadow:
+		for n in root.find_children("*", "DirectionalLight3D", true, false):
+			(n as DirectionalLight3D).shadow_enabled = false
+	if _free_cam != null:
+		_follow_free_cam()
+	# 位置审计:每 10 帧打一行 master 位置 / 速度 / 高度(排查出生点与轨道漂移)
+	if _probe and _f % 10 == 0:
+		var pa := _world.get_node_or_null("Player")
+		if pa != null and pa.get("model") != null:
+			var st = pa.model.state
+			print("TRACE f=%d master=%s vel=%s alt=%.1fkm speed=%.0f" % [_f, str(st.position), str(st.velocity),
+					OrbitS.altitude(st.position) / 1000.0, st.velocity.length()])
+	if _probe and _f >= _frames - 4 and _f < _frames:
+		var pl := _world.get_node_or_null("Player") as Node3D
+		var cm := root.get_viewport().get_camera_3d() as Node3D
+		print("PROBE f=%d node_z=%.1f master_z=%.1f cam_rel=%s phys=%s mode=%s" % [_f, pl.global_position.z,
+				pl.get_master_position().z, str((cm.global_position - pl.global_position) * Vector3(1, 1, 1)),
+				str(ProjectSettings.get_setting("physics/common/physics_interpolation", "unset")),
+				str(pl.physics_interpolation_mode)])
+	if _perf and _f == _frames - 40:
+		_perf_t0 = Time.get_ticks_usec()
+	if _f < _frames:
+		return false
+	var img: Image = root.get_texture().get_image()
+	if img == null:
+		printerr("SHOT FAIL: 视口取不到图像")
+		quit(1)
+		return true
+	if _out == "":
+		DirAccess.make_dir_recursive_absolute(OS.get_user_data_dir() + "/shots")
+		_out = OS.get_user_data_dir() + "/shots/shot_%d.png" % int(Time.get_unix_time_from_system())
+	var err := img.save_png(_out)
+	if err != OK:
+		printerr("SHOT FAIL: 存盘失败(%d) -> %s" % [err, _out])
+		quit(1)
+		return true
+	var pl: Node3D = _world.get_node_or_null("Player")
+	var snap: Dictionary = pl.get_snapshot() if pl != null and pl.has_method("get_snapshot") else {}
+	print("SHOT: saved %s  %dx%d  alt=%.1fkm speed=%.0fm/s" % [_out, img.get_width(), img.get_height(),
+			float(snap.get("altitude_m", 0.0)) / 1000.0, float(snap.get("speed_ms", 0.0))])
+	# 定位审计:浮动原点下各节点应在的位置(排查"回到地表"类问题)
+
+	var ors := get_first_node_in_group("origin_rig")
+	var off: Vector3 = ors.origin_offset if ors != null else Vector3.ZERO
+	var cam := root.get_viewport().get_camera_3d()
+	var tn := _world.get_node_or_null("TerrainAnchor/Terrain")
+	if tn == null:
+		tn = _world.get_node_or_null("Terrain")
+	var dk := _world.get_node_or_null("CloudDeck")
+	if dk != null and _probe:
+		var dmi := dk.get_child(0) as MeshInstance3D
+		print("SHOT: deck visible=%s processing=%s child_visible=%s alpha=%s gpos=%s master=%s" % [dk.visible, dk.is_processing(),
+				dmi.visible, str((dmi.material_override as ShaderMaterial).get_shader_parameter("global_alpha")),
+				str(dk.global_position), str(pl.get_master_position())])
+	if _probe:
+		var yard := _world.get_node_or_null("SpaceRig/OrbitYard")
+		if yard != null:
+			for i in 10:
+				print("BIRD %d %s dist=%.0fkm" % [i, str(yard.bird_master(i)), (yard.bird_master(i) - pl.get_master_position()).length() / 1000.0])
+			var pts: Dictionary = yard.debug_points()
+			for key in pts:
+				print("SITE %s %s" % [key, str(pts[key])])
+	if _perf and _perf_t0 > 0:
+		print("SHOT: perf ms_per_frame=%.2f (last %d frames) draw_calls=%d primitives=%d video_mem_MB=%.0f" % [
+				float(Time.get_ticks_usec() - _perf_t0) / 1000.0 / 40.0, 40,
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+				Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
+	print("SHOT: audit origin_offset=%s player_node=%s cam_node=%s terrain_node=%s terrain_visible=%s far=%.0f near=%.3f space_rig_children=%d master=%s basis_x=%s basis_y=%s basis_z=%s cam_fwd=%s freecam=%s" % [
+			off, pl.global_position if pl != null else null,
+			(cam.global_position if cam != null else null),
+			(tn.global_position if tn is Node3D else null), (tn.visible if tn != null else null),
+			(cam.far if cam != null else 0.0), (cam.near if cam != null else 0.0),
+			((_world.get_node_or_null("SpaceRig") as Node).get_child_count() if _world.get_node_or_null("SpaceRig") != null else -1),
+			(pl.get_master_position() if pl != null and pl.has_method("get_master_position") else null),
+			(str(pl.global_basis.x) if pl != null else null), (str(pl.global_basis.y) if pl != null else null), (str(pl.global_basis.z) if pl != null else null),
+			(str(-cam.global_basis.z) if cam != null else null), (is_instance_valid(_free_cam) and _free_cam.current)])
+	quit(0)
+	return true
+
+
+## 自由机位:站在玩家旁边朝 yaw/pitch 看(验星球/星场/地平线用)
+func _place_free_cam() -> void:
+	var player := _world.get_node_or_null("Player") as Node3D
+	if player == null:
+		return
+	var b := Basis.from_euler(Vector3(deg_to_rad(_cam.y), PI + deg_to_rad(_cam.x), 0.0))
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.global_transform = Transform3D(b, player.global_position + b * Vector3(12.0, 5.0, 24.0))
+	cam.near = 8.0        # far 开大时 near 必须同步抬,否则 float32 视锥退化、几何体全被剔除
+	cam.far = 100000000.0
+	cam.fov = 68.0
+	cam.current = true
+	_free_cam = cam
+
+
+## 自由机位跟着玩家走(否则 7.7km/s 下一帧就把机体甩出画面)
+func _follow_free_cam() -> void:
+	var player := _world.get_node_or_null("Player") as Node3D
+	if player == null:
+		return
+	var b := Basis.from_euler(Vector3(deg_to_rad(_cam.y), PI + deg_to_rad(_cam.x), 0.0))
+	_free_cam.global_transform = Transform3D(b, player.global_position + b * Vector3(12.0, 5.0, 24.0))
+	# near/far 按高度配对(远面开大时 near 必须同步抬,否则 float32 视锥退化);大气层内远面罩住地平线
+	# 高度取到地心的距离(不是 position.y:飞到星球背面时 y 为负,远面会被压到 80km,整颗地球被裁掉)
+	var alt: float = OrbitS.altitude(player.model.state.position) if player.get("model") != null else 0.0
+	if _far > 0.0:
+		_free_cam.far = _far
+	elif alt > 60000.0:
+		_free_cam.far = 80000000.0
+	else:
+		_free_cam.far = maxf(80000.0, sqrt(2.0 * 6371000.0 * alt + alt * alt) * 1.15)
+	if _near > 0.0:
+		_free_cam.near = _near
+	else:
+		_free_cam.near = 8.0 if alt > 60000.0 else maxf(0.05, _free_cam.far / 8000000.0)
