@@ -575,7 +575,7 @@ func _apply_space(mp: Vector3, k: float) -> void:
 			var dl := _sun_light as DirectionalLight3D
 			sun_col = dl.light_color.srgb_to_linear() * dl.light_energy
 		_yard.set_state(sun_dir, sun_col, earth_c, origin, alt, _last_d)
-	_update_post(mp, k, sun_dir)
+	_update_post(mp, k, sun_dir, earth_c)
 
 
 ## 场景里 Terrain3D 的父节点(仅作查找句柄)
@@ -588,14 +588,25 @@ func _world_anchor() -> Node3D:
 	return null
 
 
-## 镜头后处理:太阳屏幕坐标 / 是否被地球或月球遮挡 / 整体强度
-func _update_post(mp: Vector3, k: float, sun_dir: Vector3) -> void:
+## 镜头后处理:太阳屏幕坐标 / 是否被地球或月球遮挡 / 整体强度,以及光柱闸门要用的相机几何
+func _update_post(mp: Vector3, k: float, sun_dir: Vector3, earth_c: Vector3) -> void:
 	if _post == null:
 		return
 	var fx := smoothstep(0.5, 1.0, k)
 	var sun_uv := Vector2(0.5, 0.5)
 	var sun_amt := 0.0
+	var tan_half := Vector2(1.7778, 1.0)
+	var earth_cam := Vector3(0.0, -1000000000.0, 0.0)
+	var moon_cam := Vector3(0.0, 1000000000.0, 0.0)
 	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		# 光柱闸门:地心 / 月心换到相机坐标系(米)。在相机系里算,不受几万公里外的 float32 节点坐标影响
+		var cam_inv := cam.global_transform.affine_inverse()
+		earth_cam = cam_inv * earth_c
+		moon_cam = cam_inv * _moon.global_position
+		var vs: Vector2 = get_viewport().get_visible_rect().size
+		var th: float = tan(deg_to_rad(cam.fov) * 0.5)
+		tan_half = Vector2(th * vs.x / maxf(vs.y, 1.0), th)
 	if fx > 0.0 and _sun.visible and cam != null:
 		var off: Vector3 = OriginRigS.instance.origin_offset if OriginRigS.instance != null else Vector3.ZERO   # 节点 + off = master
 		var ro: Vector3 = cam.global_position + off   # 相机 master 位置
@@ -607,7 +618,7 @@ func _update_post(mp: Vector3, k: float, sun_dir: Vector3) -> void:
 				sun_uv = uv
 				# 太阳出画后平滑淡出(留 1/6 画幅的余量)
 				sun_amt = fx * clampf(1.0 - maxf(absf(uv.x - 0.5) - 0.58, absf(uv.y - 0.5) - 0.58) * 6.0, 0.0, 1.0)
-	_post.set_state(sun_uv, sun_amt, fx)
+	_post.set_state(sun_uv, sun_amt, fx, tan_half, earth_cam, moon_cam)
 
 
 static func _ray_hits_sphere(ro: Vector3, rd: Vector3, c: Vector3, r: float) -> bool:

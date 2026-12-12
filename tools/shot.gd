@@ -157,6 +157,31 @@ func _process(_delta: float) -> bool:
 	var snap: Dictionary = pl.get_snapshot() if pl != null and pl.has_method("get_snapshot") else {}
 	print("SHOT: saved %s  %dx%d  alt=%.1fkm speed=%.0fm/s" % [_out, img.get_width(), img.get_height(),
 			float(snap.get("altitude_m", 0.0)) / 1000.0, float(snap.get("speed_ms", 0.0))])
+	# 削顶指标(配 --hud=0 量,免得仪表的白字混进来):三个通道都 ≥250 的像素占比 + 亮部平均色。
+	# "淡蓝地球变成白块"在 720p 小图上肉眼不一定看得出,数字看得出:近地昼面被太阳光柱误当光源叠加时
+	# 整幅画面 21%(下半幅 48%),修后 4% 左右。亮部平均色偏蓝 = 地球还看得出是地球。
+	var stride := maxi(img.get_width() / 480, 1)
+	var samples := 0
+	var clipped := 0
+	var near_white := 0
+	var bright_sum := Vector3.ZERO
+	var bright_n := 0
+	for py in range(0, img.get_height(), stride):
+		for px in range(0, img.get_width(), stride):
+			var pc: Color = img.get_pixel(px, py)
+			var mn: float = minf(pc.r, minf(pc.g, pc.b))
+			samples += 1
+			if mn >= 250.0 / 255.0:
+				clipped += 1
+			if mn >= 235.0 / 255.0:
+				near_white += 1
+			if (pc.r + pc.g + pc.b) / 3.0 > 60.0 / 255.0:
+				bright_sum += Vector3(pc.r, pc.g, pc.b)
+				bright_n += 1
+	var bright_mean: Vector3 = bright_sum / float(maxi(bright_n, 1)) * 255.0
+	print("SHOT: exposure clip=%.1f%% near_white=%.1f%% bright_mean_rgb=(%.0f,%.0f,%.0f)" % [
+			float(clipped) / float(maxi(samples, 1)) * 100.0, float(near_white) / float(maxi(samples, 1)) * 100.0,
+			bright_mean.x, bright_mean.y, bright_mean.z])
 	# 定位审计:浮动原点下各节点应在的位置(排查"回到地表"类问题)
 
 	var ors := get_first_node_in_group("origin_rig")
