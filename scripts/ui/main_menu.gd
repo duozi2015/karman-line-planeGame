@@ -82,20 +82,10 @@ func _ready() -> void:
 	sv_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	sv_row.add_theme_constant_override("separation", 12)
 	vb.add_child(sv_row)
-	var sv_l := Label.new()
-	sv_l.text = "VOL"
-	sv_l.add_theme_font_override("font", preload("res://assets/fonts/JetBrainsMono.ttf"))
-	sv_l.add_theme_font_size_override("font_size", 12)
-	sv_l.add_theme_color_override("font_color", Color(0.624, 0.847, 1.0, 0.7))
-	sv_row.add_child(sv_l)
-	var slider := HSlider.new()
-	slider.min_value = 0.0
-	slider.max_value = 1.0
-	slider.step = 0.05
-	slider.value = GameSession.master_volume
-	slider.custom_minimum_size = Vector2(180, 20)
-	slider.value_changed.connect(func(v: float) -> void: GameSession.set_volume(v))
-	sv_row.add_child(slider)
+	sv_row.add_child(_slider_label("VOL"))
+	sv_row.add_child(_volume_slider(GameSession.master_volume, func(v: float) -> void: GameSession.set_volume(v)))
+	sv_row.add_child(_slider_label("BGM"))
+	sv_row.add_child(_volume_slider(GameSession.music_volume, func(v: float) -> void: GameSession.set_music_volume(v)))
 	var inv := CheckButton.new()
 	inv.text = "INVERT PITCH"
 	inv.button_pressed = GameSession.invert_pitch
@@ -112,6 +102,27 @@ func _ready() -> void:
 	quit.pressed.connect(func() -> void: get_tree().quit())
 	vb.add_child(quit)
 	_refresh_model()
+
+
+func _slider_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", preload("res://assets/fonts/JetBrainsMono.ttf"))
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", Color(0.624, 0.847, 1.0, 0.7))
+	return l
+
+
+## 音量滑块(总音量 / 配乐共用)。先设初值再接信号,免得一建出来就触发一次保存
+func _volume_slider(value: float, on_change: Callable) -> HSlider:
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = value
+	slider.custom_minimum_size = Vector2(180, 20)
+	slider.value_changed.connect(on_change)
+	return slider
 
 
 func _spacer(h: float) -> Control:

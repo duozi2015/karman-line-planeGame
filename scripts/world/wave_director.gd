@@ -66,6 +66,11 @@ func on_enemy_dead(_e: Node) -> void:
 		call_deferred("_finish")
 
 
+## 这一波还有敌机活着(配乐切战斗曲的依据;场景里常驻的靶机不算)
+func is_engaged() -> bool:
+	return _running and _alive > 0
+
+
 func _finish() -> void:
 	_running = false
 	var score_txt := "MISSION COMPLETE"

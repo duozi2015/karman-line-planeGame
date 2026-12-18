@@ -210,6 +210,10 @@ func _process(_delta: float) -> bool:
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 				Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
+	var md: Node = root.get_node_or_null("MusicDirector")
+	if md != null and md.has_method("has_music"):
+		print("SHOT: music has=%s ambient=%d audible=%d gains=%s transitioning=%s" % [str(md.call("has_music")), int(md.call("ambient_track")),
+				int(md.call("audible_track")), str(md.call("gains")), str(md.call("is_transitioning"))])
 	print("SHOT: audit origin_offset=%s player_node=%s cam_node=%s terrain_node=%s terrain_visible=%s far=%.0f near=%.3f space_rig_children=%d master=%s basis_x=%s basis_y=%s basis_z=%s cam_fwd=%s freecam=%s" % [
 			off, pl.global_position if pl != null else null,
 			(cam.global_position if cam != null else null),

@@ -8,6 +8,7 @@ const CFG_PATH := "user://settings.cfg"
 var selected_model := "f16"
 var invert_pitch := false
 var master_volume := 0.85
+var music_volume := 0.85
 
 ## 出生预设(启动参数,一次性):bash tools/run_flight.sh --space [高度km | ring]
 ## → 首次进飞行场景直接刷在轨道上(默认 300km 近地轨道;ring = 同步轨道大圆环旁,正对 0 号枢纽站);
@@ -57,10 +58,24 @@ func set_volume(v: float) -> void:
 	save_cfg()
 
 
+func set_music_volume(v: float) -> void:
+	music_volume = clampf(v, 0.0, 1.0)
+	apply_volume()
+	save_cfg()
+
+
 func apply_volume() -> void:
-	var idx := AudioServer.get_bus_index("Master")
-	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(master_volume, 0.001)))
-	AudioServer.set_bus_mute(idx, master_volume <= 0.001)
+	_apply_bus_volume("Master", master_volume)
+	_apply_bus_volume("Music", music_volume)
+
+
+## 总线音量:线性 0…1 → dB;拉到 0 就整条静音
+func _apply_bus_volume(bus: String, v: float) -> void:
+	var idx := AudioServer.get_bus_index(bus)
+	if idx < 0:
+		return
+	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.001)))
+	AudioServer.set_bus_mute(idx, v <= 0.001)
 
 
 func save_cfg() -> void:
@@ -68,6 +83,7 @@ func save_cfg() -> void:
 	cf.set_value("game", "selected_model", selected_model)
 	cf.set_value("game", "invert_pitch", invert_pitch)
 	cf.set_value("audio", "master_volume", master_volume)
+	cf.set_value("audio", "music_volume", music_volume)
 	cf.save(CFG_PATH)
 
 
@@ -78,3 +94,4 @@ func load_cfg() -> void:
 	selected_model = cf.get_value("game", "selected_model", "f16")
 	invert_pitch = cf.get_value("game", "invert_pitch", false)
 	master_volume = cf.get_value("audio", "master_volume", 0.85)
+	music_volume = cf.get_value("audio", "music_volume", 0.85)
