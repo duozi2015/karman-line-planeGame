@@ -46,9 +46,18 @@ const MODEL_FILES := {"racer": "res://assets/models/player/craft_racer.glb"}
 var _terrain: Terrain3D = null
 var _terrain_data: Terrain3DData = null
 
+# —— 轨道设施的实体(scripts/world/solid_field.gd)——
+var _yard: Node = null                 # orbit_yard;场景里没有它(或 KL_SOLIDS=0)就什么都不拦
+var _col_origin := Vector3.INF         # 上一步做碰撞时的原点:原点一挪,这一步的位移不能拿去扫掠
+var _teleport_pending := false         # 出生 / 重生 / 瞬移后的第一步:直接落位,不做扫掠
+var last_impact: Dictionary = {}        # 最近一次撞上轨道设施:{ name, closing, damage, time }(排查 / HUD 用)
+
 
 func _ready() -> void:
 	add_to_group("player")
+	# 位置 / 速度每一步都由飞行模型整体改写(见 _integrate_forces),刚体一旦睡着回调就不再来,
+	# 模型也跟着停摆 —— 顶在空间站外壳上速度归零时会卡死。这个刚体永远不许睡。
+	can_sleep = false
 	_ensure_input_actions()
 	# 主菜单选择的机型(会话单例)
 	if has_node("Model") == false and Engine.get_main_loop().root.get_node_or_null("GameSession") != null:
@@ -157,6 +166,7 @@ func _setup_spawn() -> void:
 		st.velocity = Vector3(0, 0, SPAWN_SPEED)
 	st.angular_velocity = Vector3.ZERO
 	model.trim_elevator = CRUISE_TRIM_DE  # 配平舵：手放开能稳高度
+	_teleport_pending = true              # 落位是传送,不能把"从这里到出生点"当成一步的位移去撞
 	global_transform = Transform3D(st.basis, OriginRigS.to_local(st.position))
 	linear_velocity = st.velocity
 
@@ -184,14 +194,56 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 	var dt: float = s.step
 	var ci = _read_inputs(dt)
 	model.step(ci, dt)
-	# 把模型物理状态写回刚体：姿态/位置/速度由模型驱动，物理引擎只做碰撞
 	# 浮动原点:节点变换用 origin 相对坐标(master 双精度由 origin_rig 管)
-	s.transform = Transform3D(model.state.basis, OriginRigS.to_local(model.state.position))
-	s.linear_velocity = model.state.velocity
+	var pos_node := OriginRigS.to_local(model.state.position)
+	var vel: Vector3 = model.state.velocity
+	# 轨道设施是实体:这一步想走的位移先拿去扫掠(高速也不会穿过薄板),撞上就停在表面、
+	# 沿着表面滑、按法向闭合速度掉血。把模型物理状态写回刚体:姿态/位置/速度由模型驱动。
+	if _teleport_pending:
+		_teleport_pending = false
+	else:
+		var origin: Vector3 = OriginRigS.instance.origin_offset if OriginRigS.instance != null else Vector3.ZERO
+		if origin != _col_origin:
+			_col_origin = origin      # 浮动原点刚挪过:旧坐标系里的位置不能和新坐标系里的位移放在一起扫
+		elif _find_yard():
+			var motion := pos_node - s.transform.origin
+			# 只对轨道设施做撞击判定:敌机 / 靶机照旧穿过(撞它们算不算坠毁是另一个决定)
+			var hit: Dictionary = _yard.resolve_player(s.transform, motion, vel, get_rid())
+			if not hit.is_empty():
+				vel = hit["vel"]
+				if hit["hit"] != "":
+					last_impact = {"name": hit["hit"], "closing": hit["closing"], "damage": hit["damage"], "time": Time.get_ticks_msec(),
+						"rid": hit["rid"], "point": hit["point"]}
+				if hit["damage"] > 0.0:
+					take_damage(hit["damage"])
+				if hit["moved"] != motion:
+					pos_node = s.transform.origin + hit["moved"]
+					model.state.position = pos_node + origin
+	model.state.velocity = vel
+	s.transform = Transform3D(model.state.basis, pos_node)
+	s.linear_velocity = vel
 	s.angular_velocity = Vector3.ZERO
 	var snap: Dictionary = model.get_debug_snapshot()
 	snap["player_hp"] = damage.hp
 	_snapshot = snap
+
+
+func _find_yard() -> bool:
+	if _yard == null or not is_instance_valid(_yard):
+		_yard = get_tree().get_first_node_in_group("orbit_yard")
+	return _yard != null
+
+
+## 瞬移到 master 坐标 pos(工具 / 冒烟用):机体立刻落位,这一步的位移不做扫掠
+func teleport(pos: Vector3, vel: Vector3, basis: Basis = Basis.IDENTITY) -> void:
+	var st = model.state
+	st.position = pos
+	st.velocity = vel
+	st.basis = basis
+	st.angular_velocity = Vector3.ZERO
+	_teleport_pending = true
+	global_transform = Transform3D(basis, OriginRigS.to_local(pos))
+	linear_velocity = vel
 
 
 func take_damage(amount: float) -> void:

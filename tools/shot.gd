@@ -7,6 +7,9 @@
 ##   --hud=0 隐藏 HUD(只看 3D 场景)   --hide=名1,名2 隐藏场景根下这些节点(排查用)
 ##   --teleport=高度m  第 4 帧把机体 master 高度瞬移到该值(触发浮动原点 rebase 的爬升路径复现)
 ##   --pos=x,y,z     第 4 帧把机体瞬移到任意 master 坐标、速度清零(看轨道设施用;配合 --cam 取景)
+##   --vel=x,y,z     配合 --pos:瞬移后给这个速度(m/s,世界系);省略 = 0
+##   --fwd=x,y,z --up=x,y,z   配合 --pos:瞬移后的机头 / 机腹朝向(master 坐标;省略 = 不转、世界 Y 朝上)
+##   --look=x,y,z    自由机位:站在玩家位置看这个 master 坐标(等价于算好 --cam=yaw,pitch)
 ##   --probe          每 10 帧打一行 master 位置 / 速度 / 高度,结束时打印 ISS / 哈勃的位置
 ##   SHOT_PERF=1      关垂直同步、不限帧,审计行里报后 40 帧的平均帧耗时与 draw call / 三角形数(粗测,受机器负载影响)
 ##   其余 --space/--alt 原样交给游戏(GameSession 解析),截的就是玩家实际看到的画面。
@@ -24,6 +27,10 @@ var _hud := true
 var _hide: PackedStringArray = []
 var _teleport := 0.0
 var _pos := Vector3(INF, INF, INF)
+var _vel := Vector3.ZERO
+var _fwd := Vector3(INF, INF, INF)
+var _up := Vector3.UP
+var _look := Vector3(INF, INF, INF)
 var _perf := false
 var _perf_t0 := 0
 var _free_cam: Camera3D
@@ -68,6 +75,22 @@ func _init() -> void:
 			var q := a.get_slice("=", 1).split(",")
 			if q.size() == 3:
 				_pos = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--vel="):
+			var q := a.get_slice("=", 1).split(",")
+			if q.size() == 3:
+				_vel = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--look="):
+			var q := a.get_slice("=", 1).split(",")
+			if q.size() == 3:
+				_look = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--fwd="):
+			var q := a.get_slice("=", 1).split(",")
+			if q.size() == 3:
+				_fwd = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--up="):
+			var q := a.get_slice("=", 1).split(",")
+			if q.size() == 3:
+				_up = Vector3(float(q[0]), float(q[1]), float(q[2]))
 
 
 func _process(_delta: float) -> bool:
@@ -103,20 +126,27 @@ func _process(_delta: float) -> bool:
 					(n as CanvasLayer).visible = false
 				n.process_mode = Node.PROCESS_MODE_DISABLED
 		return false
+	# 瞬移走 teleport():节点一起落位、这一步的位移不拿去扫掠(否则会撞在"从出生点到目标点"这条路上的设施)
 	if _f == 4 and _teleport > 0.0:
 		var tp := _world.get_node_or_null("Player")
-		tp.model.state.position.y = _teleport
-		tp.model.state.velocity = Vector3(0, 0, 400)
+		var st = tp.model.state
+		tp.teleport(Vector3(st.position.x, _teleport, st.position.z), Vector3(0, 0, 400), st.basis)
 	if _f == 4 and _pos.x != INF:
-		var tq := _world.get_node_or_null("Player")
-		tq.model.state.position = _pos
-		tq.model.state.velocity = Vector3.ZERO
-	if _f == 8 and _cam.x != INF:
+		var tbasis := Basis.IDENTITY
+		if _fwd.x != INF:                    # 机体约定:+Z 机头、+Y 升力方向(世界 Y 投影到与机头垂直的平面)
+			var fz: Vector3 = _fwd.normalized()
+			var fy: Vector3 = (_up - fz * _up.dot(fz)).normalized()
+			tbasis = Basis(fy.cross(fz).normalized(), fy, fz)
+		(_world.get_node_or_null("Player")).teleport(_pos, _vel, tbasis)
+	if _f == 8 and (_cam.x != INF or _look.x != INF):
+		if _look.x != INF:
+			var d: Vector3 = _look - (_world.get_node("Player") as Node3D).get_master_position()
+			_cam = Vector2(rad_to_deg(atan2(d.x, d.z)), rad_to_deg(asin(d.y / d.length())))
 		_place_free_cam()
 	if _f == 40 and _back > 0.0:
 		var tb := _world.get_node_or_null("Player")
-		tb.model.state.position.y = _back
-		tb.model.state.velocity = Vector3(0, 0, 250)
+		var st = tb.model.state
+		tb.teleport(Vector3(st.position.x, _back, st.position.z), Vector3(0, 0, 250), st.basis)
 	if _f == 9 and _noshadow:
 		for n in root.find_children("*", "DirectionalLight3D", true, false):
 			(n as DirectionalLight3D).shadow_enabled = false

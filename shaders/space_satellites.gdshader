@@ -7,6 +7,9 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, world_vertex_c
 //   · 地影:被地球挡住的部分只剩航行灯(与硬件着色器同一条本影 / 半影)
 //   · 姿态反光:缓慢滚转,每圈一次太阳翼扫到太阳 —— 一道扫过卫星群的亮闪
 //   · 状态频闪:短促的红色脉冲,不是慢吞吞的眨眼
+//   · 角速度是开普勒的(近地一圈约 85 分钟),与 core/orbit_solids.gd 的 orbit_omega 同一个公式:
+//     飞到近处的卫星由 orbit_yard 换成真模型 + 碰撞体,两边的轨道必须对得上
+//   · 离镜头近于 near0 的卫星不再画亮点(真模型接手),near0~near1 之间缩小淡出
 // Godot 的 POINT_SIZE 各后端支持不一,这里用方块代替点,尺寸按屏幕像素反推世界大小。
 
 uniform float time = 0.0;
@@ -18,6 +21,9 @@ uniform float planet_r = 6371000.0;
 uniform float unit_m = 63710.0;
 uniform float pxr = 1.0;               // 像素比(视口高 / 1080)
 uniform float vis : hint_range(0.0, 1.0) = 1.0;
+uniform float omega_100 = 0.0012415;     // 轨道半径 100 单位处的角速度(rad/s)
+uniform float near0 = 21.6;              // 单位
+uniform float near1 = 30.0;
 
 varying vec3 v_c;
 
@@ -34,8 +40,8 @@ vec3 rot_x(vec3 p, float a) {
 void vertex() {
 	float r = INSTANCE_CUSTOM.x;
 	// 角速度随半径衰减(开普勒):近地的快,高的慢
-	float w = 0.04 + 0.6 / pow(r / 100.0, 1.5) * 0.08;
-	vec3 p = rot_y(rot_x(rot_y(vec3(r, 0.0, 0.0), INSTANCE_CUSTOM.y + time * w * 3.0), INSTANCE_CUSTOM.z), INSTANCE_CUSTOM.w);
+	float w = omega_100 * pow(100.0 / r, 1.5);
+	vec3 p = rot_y(rot_x(rot_y(vec3(r, 0.0, 0.0), INSTANCE_CUSTOM.y + time * w), INSTANCE_CUSTOM.z), INSTANCE_CUSTOM.w);
 	vec3 wp = (MODEL_MATRIX * vec4(p, 1.0)).xyz;
 	vec3 L = normalize(sun_dir);
 	vec3 oc = wp - planet_center;
@@ -46,7 +52,7 @@ void vertex() {
 	float glint = pow(max(sin(roll), 0.0), 80.0) * 3.0 * lit;
 	float led = step(0.955, fract(time * 0.7 + INSTANCE_CUSTOM.y * 3.1));
 	float dist_u = max(length(wp - CAMERA_POSITION_WORLD) / unit_m, 1e-4);
-	float px = clamp(180.0 / dist_u, 1.0, 3.0) * (1.0 + 0.6 * min(glint, 1.0)) * pxr;
+	float px = clamp(180.0 / dist_u, 1.0, 3.0) * (1.0 + 0.6 * min(glint, 1.0)) * pxr * smoothstep(near0, near1, dist_u);
 	// 像素 → 世界大小:该视深处一像素对应的世界长度
 	float size = px * (2.0 / PROJECTION_MATRIX[1][1]) / VIEWPORT_SIZE.y * dist_u * unit_m;
 	VERTEX = wp + (INV_VIEW_MATRIX[0].xyz * VERTEX.x + INV_VIEW_MATRIX[1].xyz * VERTEX.y) * size;

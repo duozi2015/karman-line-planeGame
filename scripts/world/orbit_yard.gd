@@ -8,13 +8,20 @@
 ##   · 每个设施的根节点 = master 坐标减 origin 偏移(浮动原点安全),缩放 = 一个 L0 单位的米数,
 ##     子节点全部用单位坐标(几十到几百的小数,float32 精度足够);原点一变(rebase)就整体重摆一次。
 ##   · 光照不走引擎:硬件着色器自己算地影和地照(sun_dir / planet_center / 光色由 space_rig 每帧喂)。
-##   · 这些设施没有碰撞体:机体直接穿过去(玩法留到轨道战那一轮)。
+##   · 全是实体(solid_field.gd):画面上有的东西碰撞体里就有,能飞近、飞远、从轮辐和桁架之间穿过去;
+##     撞实心的部分会被挡住、掉血、坠毁。会动的部件(居住轮 / 太阳翼 / 观测环 / 航天器 / 近处卫星)
+##     的碰撞体是运动学体,每个物理帧跟着画面摆。KL_SOLIDS=0 关掉(对比 / 排查)。
+##   · 动的东西按真实的量级动:居住轮轮缘 1 个 g,航天器和卫星走开普勒圆轨道(近地一圈约 85 分钟),
+##     否则它们动辄几百 km/s,根本没法飞近。
 
 extends Node
 
 const Orb = preload("res://scripts/core/orbit_structures.gd")
 const OrbitS = preload("res://scripts/core/orbit.gd")
 const OrbitKit = preload("res://scripts/world/orbit_kit.gd")
+const OrbitSolids = preload("res://scripts/core/orbit_solids.gd")
+const SolidField = preload("res://scripts/world/solid_field.gd")
+const OriginRigS = preload("res://scripts/world/origin_rig.gd")
 
 const Kit := OrbitKit.Kit
 
@@ -24,6 +31,14 @@ const BIRD_COUNT := 10
 const SHOW_ALT := 55000.0            # 离地 55km 以上才画(大气层内天空太亮,轨道上的东西本来就看不见)
 const BAY := 4.0                     # 电梯桁架一跨的高度(单位)
 const OBS_UNITS := 240.0             # 观测环离地心的距离(单位)
+const OBS_OMEGA := 0.0008            # 观测环自转(rad/s):轮缘约 1.3km/s
+const WING_PERIOD := 300.0           # 太阳翼追光:每这么久转 0.6rad(参考是 20s,翼尖会到 90km/s)
+const SAT_SCAN_EVERY := 6            # 每 6 个物理帧重新挑一次"近处的卫星"
+const SAT_MODEL_R := 24.0            # 离玩家这么近(单位,≈1530km)的卫星画真模型、带碰撞体;更远仍是亮点
+const SAT_MODEL_N := 48              # 真模型卫星的实例数上限
+const SAT_SOLID_N := 6               # 其中最近这么多个带碰撞体
+const VOXEL_CELLS := 32              # 航天器碰撞体:网格按最长边分 32 格(ISS 一格 ≈ 11km)
+const VOXEL_TRIS := 15000            # 每个物理帧体素化这么多三角形(ISS 17 万面 ≈ 12 帧)
 
 ## 材质槽位(色板取自参考 earth.js 的 M)
 enum { M_HULL, M_DARK, M_WHITE, M_METAL, M_GOLD, M_PANEL, M_RAD, M_GLASS, M_TETHER,
@@ -50,6 +65,39 @@ var _obs_spin: Node3D
 ## 参考坐标 → 本地理系:(x, y, z) → (-z, y, x)
 const _C := Basis(Vector3(0.0, 0.0, 1.0), Vector3(0.0, 1.0, 0.0), Vector3(-1.0, 0.0, 0.0))
 
+# —— 实体(碰撞体)——
+var _field: RefCounted = null                # SolidField
+var _decor: Dictionary = {}                  # 发光装饰材质:贴在别的实体表面上,不进碰撞体
+var _geo: Node3D                             # GeoFrame:环 / 卫星 / 航天器的父节点
+var _hub_roots: Array[Node3D] = []
+var _hub_solids: Dictionary = {}             # body / wheel / wings 三套(6 座共用)
+var _hub_wheel_bodies: Array = []
+var _hub_wing_bodies: Array = []
+var _elev_roots: Array[Node3D] = []
+var _elev_solids: Array = []
+var _ring_boxes: Array = []                 # 环的斜撑与太阳翼(单位变换;多实例盒)
+var _bay_solids: Array = []
+var _way_solids: Array = []
+var _obs_solids: Array = []
+var _obs_body: RID
+var _static_units: Array = []                # [{ body, node }]:原点一变就重摆
+var _solid_origin := Vector3.INF
+var _shown := false
+var _tick := 0
+var _wheel_omega := 0.0
+var _sat_params: Array = []                  # [轨道半径, 相位, 倾角, 升交点](单位 / 弧度)
+var _sat_model_mm: MultiMesh = null          # 近处卫星的真模型
+var _sat_near: PackedInt32Array = []
+var _sat_poses: Array = []                  # 与 _sat_near 对应的位姿(GeoFrame 单位坐标,不带缩放)
+var _sat_pool: Array = []                    # 近处卫星的碰撞体
+var _sat_pool_on: Array = []                 # 池子里哪些在物理空间里
+var _sat_scan_at := 0.0                      # 下一次重挑近处卫星的时刻
+var _sat_solids: Array = []
+var _bird_bodies: Array = []                 # 与 _birds 一一对应;体素没扫完的是 RID()
+var _vox_jobs: Array = []                    # 待体素化的网格面
+var _vox_solids: Dictionary = {}             # "iss" / "hub" → 体素长方体(模型坐标 × 缩放,米)
+var _player: Node3D = null
+
 
 func _ready() -> void:
 	_rng.seed = 2096
@@ -58,6 +106,9 @@ func _ready() -> void:
 	_root = Node3D.new()
 	_root.name = "YardRoot"
 	add_child(_root)
+	_wheel_omega = OrbitSolids.wheel_omega()
+	for m in [M_WIN, M_WIN_ADD, M_LAMP, M_LAMP_DIM, M_NAV, M_GLOW, M_WARM]:
+		_decor[m] = true
 	_make_materials()
 	_build_ring()
 	_build_hubs()
@@ -66,6 +117,14 @@ func _ready() -> void:
 	_build_satellites()
 	_build_birds()
 	_root.visible = false
+	add_to_group("orbit_yard")
+	if OS.get_environment("KL_SOLIDS") != "0":
+		_build_solids()
+
+
+func _exit_tree() -> void:
+	if _field != null:
+		_field.remove_all()
 
 
 # ---------------------------------------------------------------- materials
@@ -273,6 +332,7 @@ func _multimesh(mesh: Mesh, mat: Material, parent: Node3D, xfs: Array, extent: f
 
 func _build_ring() -> void:
 	var geo := _unit_node("GeoFrame", OrbitS.PLANET_C, Orb.geo_basis())
+	_geo = geo
 	# 环体:主环在 XY 平面的圆环网格,绕 X 转 90° 躺进赤道面
 	var hoop := Kit._instance(Kit.torus_mesh(Orb.GEO, Orb.RING_TUBE, RING_SEG, 10), _mats[M_RING], geo)
 	hoop.name = "RingHoop"
@@ -291,15 +351,16 @@ func _build_ring() -> void:
 		var a := float(i) / float(n) * TAU
 		for k in 2:
 			var off := 1.8 if k == 1 else -1.8
-			struts.append(Transform3D(Basis.from_euler(Vector3(0.0, -a, 0.5 if k == 1 else -0.5), EULER_ORDER_XYZ).scaled(Vector3(0.22, 7.2, 0.22)),
+			struts.append(Transform3D(Basis.from_euler(Vector3(0.0, -a, 0.5 if k == 1 else -0.5), EULER_ORDER_XYZ).scaled_local(Vector3(0.22, 7.2, 0.22)),
 					Vector3(cos(a) * (Orb.GEO + off), 0.0, sin(a) * (Orb.GEO + off))))
 	_multimesh(box, _mats[M_DARK], geo, struts)
 	var wings: Array[Transform3D] = []
 	for i in n / 3:
 		var a := (float(i) + 0.5) / float(n / 3) * TAU
-		wings.append(Transform3D(Basis.from_euler(Vector3(0.0, -a, 0.0), EULER_ORDER_XYZ).scaled(Vector3(5.5, 0.08, 2.2)),
+		wings.append(Transform3D(Basis.from_euler(Vector3(0.0, -a, 0.0), EULER_ORDER_XYZ).scaled_local(Vector3(5.5, 0.08, 2.2)),
 				Vector3(cos(a) * (Orb.GEO + 5.5), 0.6, sin(a) * (Orb.GEO + 5.5))))
 	_multimesh(box, _mats[M_PANEL], geo, wings)
+	_ring_boxes = struts + wings
 
 
 # ---------------------------------------------------------------- hub stations
@@ -317,7 +378,8 @@ func _hub_kits() -> Dictionary:
 	wheel.add_torus(M_WIN_ADD, 16.0, 2.44, v0, v0, 120, 6, Vector3(1.0, 1.0, 0.22))
 	for s in 24:
 		var a := float(s) / 24.0 * TAU
-		wheel.add_torus(M_DARK, 2.5, 0.16, Vector3(cos(a) * 16.0, sin(a) * 16.0, 0.0), Vector3(0.0, hp, a), 20, 6)
+		# 轮缘上的 24 个吊舱环:贴在环面上,碰撞由环体自己管(每个环 28 节胶囊不值得)
+		wheel.add_torus(M_DARK, 2.5, 0.16, Vector3(cos(a) * 16.0, sin(a) * 16.0, 0.0), Vector3(0.0, hp, a), 20, 6, Vector3.ONE, false)
 	for s in 6:
 		var a := float(s) / 6.0 * TAU
 		var ca := cos(a)
@@ -330,7 +392,7 @@ func _hub_kits() -> Dictionary:
 		var r := 16.0 + cos(b) * 2.45
 		wheel.add_box(M_DARK if _rng.randf() < 0.6 else M_METAL,
 				Vector3(0.3 + _rng.randf() * 0.6, 0.15, 0.3 + _rng.randf() * 0.9),
-				Vector3(cos(a) * r, sin(a) * r, sin(b) * 2.45), Vector3(0.0, 0.0, a))
+				Vector3(cos(a) * r, sin(a) * r, sin(b) * 2.45), Vector3(0.0, 0.0, a), false)   # 环面上的小盒子
 	k.add_cyl(M_WHITE, 3.0, 3.0, 26.0, v0, Vector3(hp, 0.0, 0.0), 24)
 	for z in [-11.0, -6.0, 6.0, 11.0]:
 		k.add_cyl(M_DARK, 3.25, 3.25, 0.6, Vector3(0.0, 0.0, z), Vector3(hp, 0.0, 0.0), 24)
@@ -358,14 +420,17 @@ func _hub_kits() -> Dictionary:
 		var a := _rng.randf() * TAU
 		var z := (_rng.randf() - 0.5) * 22.0
 		k.add_box(M_DARK if _rng.randf() < 0.5 else M_METAL, Vector3(0.2, 0.3 + _rng.randf() * 0.5, 0.4 + _rng.randf() * 1.6),
-				Vector3(cos(a) * 3.05, sin(a) * 3.05, z), Vector3(0.0, 0.0, a))
-	return { "body": k.bake(_mats) + lights.bake(_mats), "wheel": wheel.bake(_mats), "wings": wings.bake(_mats) }
+				Vector3(cos(a) * 3.05, sin(a) * 3.05, z), Vector3(0.0, 0.0, a), false)   # 轴杆上的小盒子
+	return { "body": k.bake(_mats) + lights.bake(_mats), "wheel": wheel.bake(_mats), "wings": wings.bake(_mats),
+			"s_body": k.solids(_decor), "s_wheel": wheel.solids(_decor), "s_wings": wings.solids(_decor) }
 
 
 func _build_hubs() -> void:
 	var kits := _hub_kits()
+	_hub_solids = kits
 	for i in Orb.HUB_COUNT:
 		var hub := _unit_node("Hub%d" % i, Orb.hub_master(i), Orb.hub_basis_master(i))
+		_hub_roots.append(hub)
 		Kit.spawn(kits["body"], hub)
 		var wheel := Node3D.new()
 		wheel.name = "Wheel"
@@ -392,6 +457,7 @@ func _truss_bay() -> Array[Dictionary]:
 		k.add_beam(M_DARK, pa, pb, 0.07, 0.12)
 		k.add_beam(M_METAL, Vector3(pa.x, 0.08, pa.z), Vector3(pb.x, BAY - 0.08, pb.z), 0.035)
 		k.add_cyl(M_DARK, 0.17, 0.17, 0.3, pa, Vector3.ZERO, 8)
+	_bay_solids = k.solids(_decor)
 	return k.bake(_mats)
 
 
@@ -422,7 +488,8 @@ func _waystation() -> Array[Dictionary]:
 		var a := _rng.randf() * TAU
 		var y := (_rng.randf() - 0.5) * 3.0
 		k.add_box(M_DARK if _rng.randf() < 0.5 else M_METAL, Vector3(0.15, 0.2 + _rng.randf() * 0.5, 0.2 + _rng.randf() * 0.5),
-				Vector3(cos(a) * 2.25, y, sin(a) * 2.25), Vector3(0.0, -a, 0.0))
+				Vector3(cos(a) * 2.25, y, sin(a) * 2.25), Vector3(0.0, -a, 0.0), false)   # 中轴筒上的小盒子
+	_way_solids = k.solids(_decor)
 	return k.bake(_mats) + lights.bake(_mats)
 
 
@@ -433,6 +500,7 @@ func _build_elevators() -> void:
 	var hp := PI / 2.0
 	for e in Orb.ELEV_COUNT:
 		var root := _unit_node("Elevator%d" % e, Orb.elevator_master(e), Orb.geo_basis() * Orb.elevator_basis_geo(e))
+		_elev_roots.append(root)
 		var anchor := Kit.new()
 		# 三股缆索(半径 1.25 的圆上)+ 地面锚:车削尖塔、四圈灯环、六根斜撑
 		for c in 3:
@@ -450,6 +518,18 @@ func _build_elevators() -> void:
 		# 配重:一颗抓来的小行星
 		anchor.add_sphere(M_TETHER, 9.0, Vector3(0.0, span + 6.0, 0.0), 20)
 		Kit.spawn(anchor.bake(_mats), root)
+		if e == 0:
+			# 电梯的实体:锚定塔那套 + 中间的磁轨筒 + 每一跨桁架 + 途中站,全在缆索坐标系里
+			_elev_solids = anchor.solids(_decor)
+			_elev_solids.append_array(OrbitSolids.rod_chain(0.07 * Orb.UNIT, span * Orb.UNIT,
+					Transform3D(Basis.IDENTITY, Vector3(0.0, span * Orb.UNIT * 0.5, 0.0))))
+			var y := 14.0
+			while y < span - 4.0:
+				_elev_solids.append_array(OrbitSolids.xform(_bay_solids, Transform3D(Basis.IDENTITY, Vector3(0.0, y * Orb.UNIT, 0.0))))
+				y += BAY
+			for f in [0.33, 0.66]:
+				var st := Transform3D(Basis.from_euler(Vector3(0.0, e * 0.7, 0.0), EULER_ORDER_YXZ), Vector3(0.0, (Orb.GEO - Orb.R) * f, 0.0))
+				_elev_solids.append_array(OrbitSolids.xform(_way_solids, OrbitSolids.rigid_to_metres(st)))
 		# 磁轨:奔跑的光脉冲(实体筒 + 一根 1 像素的引导线,远处也读得出一条发亮的丝)
 		var rail := CylinderMesh.new()
 		rail.top_radius = 0.07
@@ -508,7 +588,7 @@ func _build_observatory() -> void:
 	for i in 13:
 		var t := 0.75 * (1.0 - float(i) / 12.0)
 		dish.append(Vector2(14.0 * sin(t), -14.0 * (cos(t) - cos(0.75))))
-	k.add_lathe(M_WHITE, dish, Vector3(0.0, 0.0, 6.0), 48, Vector3(hp, 0.0, 0.0))
+	k.add_lathe(M_WHITE, dish, Vector3(0.0, 0.0, 6.0), 48, Vector3(hp, 0.0, 0.0), true, true)
 	k.add_cyl(M_DARK, 0.3, 0.3, 14.0, Vector3(0.0, 0.0, 4.0), Vector3(hp, 0.0, 0.0), 8)
 	k.add_cyl(M_HULL, 4.0, 4.0, 12.0, Vector3(0.0, 0.0, -4.0), Vector3(hp, 0.0, 0.0), 24)
 	for s in [-1.0, 1.0]:
@@ -518,11 +598,14 @@ func _build_observatory() -> void:
 			Orb.geo_basis() * Basis.from_euler(Vector3(0.0, deg_to_rad(-40.0), 0.0), EULER_ORDER_XYZ))
 	_obs_spin = Node3D.new()
 	_obs.add_child(_obs_spin)
+	_obs_solids = k.solids(_decor)
 	Kit.spawn(k.bake(_mats) + lights.bake(_mats), _obs_spin)
 
 
 # ---------------------------------------------------------------- satellites + real spacecraft
 
+## 卫星群:远处是着色器里的亮点(每个实例一张正对镜头的小方块,轨道在顶点着色器里算,见
+## shaders/space_satellites.gdshader);离玩家近的换成真模型 + 碰撞体(见"实体"一节)。两边的轨道公式是同一套。
 func _build_satellites() -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
@@ -534,28 +617,66 @@ func _build_satellites() -> void:
 	for i in SAT_COUNT:
 		# (轨道半径, 相位, 倾角, 升交点);半径平方分布 → 多数挤在近地,少数很高
 		var r := 103.0 + pow(_rng.randf(), 2.0) * 60.0
+		var phase := _rng.randf() * 6.28
+		var inc := (_rng.randf() - 0.5) * 2.2
+		var node := _rng.randf() * 6.28
 		mm.set_instance_transform(i, Transform3D.IDENTITY)
-		mm.set_instance_custom_data(i, Color(r, _rng.randf() * 6.28, (_rng.randf() - 0.5) * 2.2, _rng.randf() * 6.28))
+		mm.set_instance_custom_data(i, Color(r, phase, inc, node))
+		_sat_params.append([r, phase, inc, node])
+	_sat_mat.set_shader_parameter("omega_100", OrbitSolids.orbit_omega(100.0 * Orb.UNIT))
+	_sat_mat.set_shader_parameter("near0", SAT_MODEL_R * 0.9)
+	_sat_mat.set_shader_parameter("near1", SAT_MODEL_R * 1.25)
 	var mi := MultiMeshInstance3D.new()
 	mi.name = "Satellites"
 	mi.multimesh = mm
 	mi.material_override = _sat_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.custom_aabb = AABB(Vector3.ONE * -200.0, Vector3.ONE * 400.0)
-	(_root.get_node("GeoFrame") as Node3D).add_child(mi)
+	_geo.add_child(mi)
 	_sat_mi = mi
+	# 近处的卫星:真模型的多实例网格,画出来几个由离玩家近的卫星数决定
+	var kit := _sat_kit()
+	_sat_solids = kit.solids(_decor)
+	_sat_model_mm = MultiMesh.new()
+	_sat_model_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_sat_model_mm.mesh = kit.bake_mesh(_mats)
+	_sat_model_mm.instance_count = SAT_MODEL_N
+	_sat_model_mm.visible_instance_count = 0
+	var smi := MultiMeshInstance3D.new()
+	smi.name = "SatModels"
+	smi.multimesh = _sat_model_mm
+	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smi.custom_aabb = AABB(Vector3.ONE * -200.0, Vector3.ONE * 400.0)
+	_geo.add_child(smi)
+
+
+## 一颗通讯卫星(单位坐标):金色隔热层的本体、对地仪器舱、两片太阳翼、朝天的碟形天线。
+## 跨度约 20km —— 在这个世界里 ISS 有 350km 长,这是与它同一比例尺的"小东西"。
+## 约定:+Z 沿轨道前进方向,+Y 背向地球,+X 展开太阳翼。
+func _sat_kit() -> Kit:
+	var km := 1000.0 / Orb.UNIT          # UNIT 是米:1km = 1000 / UNIT 个单位(曾经写成 1 / UNIT,整颗卫星小了一千倍)
+	var k := Kit.new()
+	k.add_box(M_GOLD, Vector3(2.4, 2.4, 3.6) * km, Vector3.ZERO)
+	k.add_box(M_DARK, Vector3(1.2, 1.2, 1.2) * km, Vector3(0.0, -1.8, 0.0) * km)
+	k.add_beam(M_METAL, Vector3(-1.2, 0.0, 0.0) * km, Vector3(-3.3, 0.0, 0.0) * km, 0.18 * km)
+	k.add_beam(M_METAL, Vector3(1.2, 0.0, 0.0) * km, Vector3(3.3, 0.0, 0.0) * km, 0.18 * km)
+	for s in [-1.0, 1.0]:
+		k.add_box(M_PANEL, Vector3(7.0, 0.08, 3.0) * km, Vector3(s * 6.8, 0.0, 0.0) * km)
+	k.add_beam(M_METAL, Vector3(0.0, 1.2, 0.6) * km, Vector3(0.0, 2.4, 0.6) * km, 0.12 * km)
+	k.add_cyl(M_WHITE, 1.4 * km, 1.4 * km, 0.14 * km, Vector3(0.0, 2.5, 0.6) * km, Vector3.ZERO, 16)
+	return k
 
 
 ## 真实航天器:NASA 的 ISS / 哈勃(资产已按"最长边 = 1 单位"归一化),各自一个多实例网格
 func _build_birds() -> void:
-	var geo := _root.get_node("GeoFrame") as Node3D
-	_mm_iss = _bird_mm(load("res://assets/models/iss.obj"), 1 + (BIRD_COUNT - 1) / 3, geo, "BirdsISS")
-	_mm_hub = _bird_mm(load("res://assets/models/hubble.obj"), BIRD_COUNT - 1 - (BIRD_COUNT - 1) / 3, geo, "BirdsHubble")
+	_mm_iss = _bird_mm(load("res://assets/models/iss.obj"), 1 + (BIRD_COUNT - 1) / 3, _geo, "BirdsISS")
+	_mm_hub = _bird_mm(load("res://assets/models/hubble.obj"), BIRD_COUNT - 1 - (BIRD_COUNT - 1) / 3, _geo, "BirdsHubble")
 	for i in BIRD_COUNT:
 		_birds.append({
 			"iss": i % 3 == 0, "r": 112.0 + _rng.randf() * 45.0, "inc": (_rng.randf() - 0.5) * 1.6,
-			"node": _rng.randf() * 6.28, "ph": _rng.randf() * 6.28, "w": 0.05 + _rng.randf() * 0.04,
+			"node": _rng.randf() * 6.28, "ph": _rng.randf() * 6.28,
 		})
+		_bird_bodies.append(RID())
 
 
 func _bird_mm(mesh: Mesh, count: int, parent: Node3D, name: String) -> MultiMesh:
@@ -576,12 +697,33 @@ func _bird_mm(mesh: Mesh, count: int, parent: Node3D, name: String) -> MultiMesh
 	return mm
 
 
+## 航天器的开普勒角速度:离地心 7000~10000km,约 6~7.5km/s(参考里是 0.05rad/s ≈ 400km/s,根本追不上)
+func _bird_omega(b: Dictionary) -> float:
+	return OrbitSolids.orbit_omega(float(b["r"]) * Orb.UNIT)
+
+
+## 第 i 个航天器此刻在 GeoFrame 里的位姿(单位;含 5.5 / 2.4 的缩放)—— 画面和碰撞体共用同一个
+func _bird_pose(b: Dictionary) -> Transform3D:
+	var a: float = b["ph"] + _t * _bird_omega(b)
+	var p := Vector3(cos(a) * b["r"], 0.0, sin(a) * b["r"]).rotated(Vector3.RIGHT, b["inc"]).rotated(Vector3.UP, b["node"])
+	# 参考的欧拉角是 three.js 顺序 XYZ,坐标也要从参考系换到本地理系
+	var rot: Basis = _C * Basis.from_euler(Vector3(b["inc"], -a + b["node"], 0.3), EULER_ORDER_XYZ) * _C.inverse()
+	return Transform3D(rot.scaled(Vector3.ONE * (5.5 if b["iss"] else 2.4)), Vector3(-p.z, p.y, p.x))
+
+
 ## 第 i 个航天器此刻的 master 位置(排查 / 截图取景用)
 func bird_master(i: int) -> Vector3:
-	var b: Dictionary = _birds[i]
-	var a: float = b["ph"] + _t * b["w"]
-	var p := Vector3(cos(a) * b["r"], 0.0, sin(a) * b["r"]).rotated(Vector3.RIGHT, b["inc"]).rotated(Vector3.UP, b["node"])
-	return OrbitS.PLANET_C + Orb.geo_basis() * (Vector3(-p.z, p.y, p.x) * Orb.UNIT)
+	return _geo_master(_bird_pose(_birds[i]).origin)
+
+
+## 第 i 颗卫星此刻的 master 位置(排查 / 截图取景用)
+func sat_master(i: int) -> Vector3:
+	return _geo_master(_sat_pose(i).origin)
+
+
+## GeoFrame 里的单位坐标 → master 世界坐标(不走节点:截图 / 冒烟里可能节点还没摆好)
+func _geo_master(p_unit: Vector3) -> Vector3:
+	return OrbitS.PLANET_C + Orb.geo_basis() * (p_unit * Orb.UNIT)
 
 
 ## 设施的 master 位置一览(排查 / 截图取景用):枢纽 / 电梯途中站 / 观测环 / 电梯顶端
@@ -602,16 +744,257 @@ func debug_points() -> Dictionary:
 func _update_birds() -> void:
 	var slot := {"iss": 0, "hub": 0}
 	for b in _birds:
-		var a: float = b["ph"] + _t * b["w"]
-		var p := Vector3(cos(a) * b["r"], 0.0, sin(a) * b["r"]).rotated(Vector3.RIGHT, b["inc"]).rotated(Vector3.UP, b["node"])
-		# 参考的欧拉角是 three.js 顺序 XYZ,坐标也要从参考系换到本地理系
-		var rot: Basis = _C * Basis.from_euler(Vector3(b["inc"], -a + b["node"], 0.3), EULER_ORDER_XYZ) * _C.inverse()
-		var iss: bool = b["iss"]
-		var mm: MultiMesh = _mm_iss if iss else _mm_hub
-		var key := "iss" if iss else "hub"
+		var mm: MultiMesh = _mm_iss if b["iss"] else _mm_hub
+		var key := "iss" if b["iss"] else "hub"
 		if mm != null:
-			mm.set_instance_transform(slot[key], Transform3D(rot.scaled(Vector3.ONE * (5.5 if iss else 2.4)), Vector3(-p.z, p.y, p.x)))
+			mm.set_instance_transform(slot[key], _bird_pose(b))
 		slot[key] += 1
+
+
+# ---------------------------------------------------------------- 实体(碰撞体)
+
+## 环 / 枢纽 / 电梯 / 观测环各建刚体;卫星的碰撞体是一个小池子,航天器的要等网格体素化完(分帧)
+func _build_solids() -> void:
+	var t0 := Time.get_ticks_msec()
+	_field = SolidField.new()
+	_field.setup(get_viewport().world_3d.space)
+	var u := Orb.UNIT
+	# 同步轨道环(原点 = 地心,与 GeoFrame 同):环体和两侧细轨各一圈胶囊,斜撑 / 太阳翼是盒
+	var flat := Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3.ZERO)      # 与画面节点同一个 rotation.x = 90°
+	var ring: Array = []
+	ring.append_array(OrbitSolids.torus_chain(Orb.GEO * u, Orb.RING_TUBE * u, flat))
+	for y in [-3.2, 3.2]:
+		ring.append_array(OrbitSolids.torus_chain(Orb.GEO * u, 0.45 * u, Transform3D(flat.basis, Vector3(0.0, y * u, 0.0)),
+				OrbitSolids.SAG_COARSE))
+	for xf in _ring_boxes:
+		ring.append(OrbitSolids.prim_box(OrbitSolids.to_metres(xf)))
+	_add_static("Ring", _geo, ring)
+	for i in Orb.HUB_COUNT:
+		_add_static("Hub%d" % i, _hub_roots[i], _hub_solids["s_body"])
+		_hub_wheel_bodies.append(_field.add_body("Hub%d.wheel" % i, _hub_solids["s_wheel"], true))
+		_hub_wing_bodies.append(_field.add_body("Hub%d.wings" % i, _hub_solids["s_wings"], true))
+	for e in Orb.ELEV_COUNT:
+		_add_static("Elevator%d" % e, _elev_roots[e], _elev_solids)
+	_obs_body = _field.add_body("Observatory", _obs_solids, true)
+	for k in SAT_SOLID_N:
+		_sat_pool.append(_field.add_body("Satellite", _sat_solids, true))
+		_sat_pool_on.append(false)
+	_vox_queue("iss", load("res://assets/models/iss.obj"), 5.5)
+	_vox_queue("hub", load("res://assets/models/hubble.obj"), 2.4)
+	print("ORBIT SOLIDS: %d bodies, %d shapes, %d ms" % [_field.body_count(), _field.shape_count(), Time.get_ticks_msec() - t0])
+
+
+func _add_static(body_name: String, node: Node3D, solids: Array) -> void:
+	_static_units.append({"body": _field.add_body(body_name, solids), "node": node})
+
+
+## 航天器的网格 → 体素长方体。每个面一个任务,分帧扫(VOXEL_TRIS 个三角形 / 物理帧)
+func _vox_queue(key: String, mesh: Mesh, model_units: float) -> void:
+	if mesh == null:
+		push_warning("orbit_yard: 航天器模型 %s 没导入,它不会有碰撞体" % key)
+		return
+	for si in mesh.get_surface_count():
+		var arrays: Array = (mesh as ArrayMesh).surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		if idx.is_empty():
+			idx = PackedInt32Array()
+			idx.resize(verts.size())
+			for i in verts.size():
+				idx[i] = i
+		_vox_jobs.append({
+			"key": key, "k": model_units * Orb.UNIT,
+			"job": OrbitSolids.voxel_begin(verts, idx, VOXEL_CELLS, mesh.get_aabb()),
+			"solids": [],
+		})
+	_vox_solids[key] = []
+
+
+func _run_voxel_jobs() -> void:
+	if _vox_jobs.is_empty():
+		return
+	var job: Dictionary = _vox_jobs[0]
+	if OrbitSolids.voxel_step(job["job"], VOXEL_TRIS):
+		var key: String = job["key"]
+		(_vox_solids[key] as Array).append_array(OrbitSolids.voxel_finish(job["job"], float(job["k"])))
+		_vox_jobs.remove_at(0)
+		if _vox_jobs.is_empty():
+			_build_bird_bodies()
+
+
+## 两种航天器的体素都扫完了:每个航天器一个运动学体(同一种共用形状)
+func _build_bird_bodies() -> void:
+	for i in _birds.size():
+		var solids: Array = _vox_solids["iss" if _birds[i]["iss"] else "hub"]
+		if solids.is_empty():
+			_bird_bodies[i] = RID()
+			continue
+		_bird_bodies[i] = _field.add_body("ISS" if _birds[i]["iss"] else "Hubble", solids, true)
+		if _shown:
+			_field.set_active(_bird_bodies[i], true)      # 体素化是在设施已经画出来之后才做完的
+	print("ORBIT SOLIDS: birds voxelized  iss=%d boxes  hubble=%d boxes" % [(_vox_solids["iss"] as Array).size(), (_vox_solids["hub"] as Array).size()])
+
+
+## 设施根(单位节点)+ 可选的子节点 → 碰撞体刚体在场景里的位姿(米,不带缩放)
+func _unit_tf(root: Node3D, child: Node3D = null) -> Transform3D:
+	var rb := root.global_transform
+	if child == null:
+		return Transform3D(rb.basis.orthonormalized(), rb.origin)
+	return Transform3D(rb.basis.orthonormalized() * child.transform.basis.orthonormalized(),
+			rb.origin + rb.basis * child.position)
+
+
+func _physics_process(delta: float) -> void:
+	_run_voxel_jobs()
+	if _field == null:
+		return
+	var show := _root.visible
+	if show != _shown:
+		_shown = show
+		for b in _static_units:
+			_field.set_active(b["body"], show)
+		for bodies in [_hub_wheel_bodies, _hub_wing_bodies]:
+			for body in bodies:
+				_field.set_active(body, show)
+		_field.set_active(_obs_body, show)
+		_solid_origin = Vector3.INF          # 进场时全部按当前节点重摆一遍
+	if not show:
+		return
+	_tick += 1
+	if _player == null or not is_instance_valid(_player):
+		_player = get_tree().get_first_node_in_group("player") as Node3D
+	# 静止的设施:原点一变(浮动原点 rebase)就跟着节点重摆
+	var origin: Vector3 = OriginRigS.instance.origin_offset if OriginRigS.instance != null else Vector3.ZERO
+	if origin != _solid_origin:
+		_solid_origin = origin
+		for b in _static_units:
+			_field.place(b["body"], _unit_tf(b["node"]))
+	# 会动的部件:碰撞体 = 画面节点的位姿
+	# 居住轮绕自己的 +Z 自转(角速度 = 轮缘 1g);太阳翼一步一步地追光,慢到可以当静止
+	for i in _hub_roots.size():
+		var wtf := _unit_tf(_hub_roots[i], _wheels[i])
+		_field.move(_hub_wheel_bodies[i], wtf, Vector3.ZERO, wtf.basis.z * _wheel_omega)
+		_field.move(_hub_wing_bodies[i], _unit_tf(_hub_roots[i], _wings[i]))
+	var otf := _unit_tf(_obs, _obs_spin)
+	_field.move(_obs_body, otf, Vector3.ZERO, otf.basis.z * OBS_OMEGA)
+	# 近处的卫星:碰撞体摆在真模型实例的位姿上(GeoFrame 的旋转 × 实例朝向)
+	var gb := _geo.global_transform
+	var rot := gb.basis.orthonormalized()
+	var n := _sat_near.size()
+	for k in SAT_SOLID_N:
+		if k < n:
+			if not _sat_pool_on[k]:
+				_field.set_active(_sat_pool[k], true)
+				_sat_pool_on[k] = true
+			var it: Transform3D = _sat_poses[k]       # 不从 MultiMesh 读回:无头渲染器里读回来是单位矩阵
+			_field.move(_sat_pool[k], Transform3D(rot * it.basis, gb * it.origin), rot * _sat_vel(int(_sat_near[k])))
+		elif _sat_pool_on[k]:
+			_field.set_active(_sat_pool[k], false)
+			_sat_pool_on[k] = false
+	# 航天器
+	for i in _birds.size():
+		var body: RID = _bird_bodies[i]
+		if body.is_valid():
+			var it := _bird_pose(_birds[i])
+			_field.move(body, Transform3D(rot * it.basis.orthonormalized(), gb * it.origin), rot * _bird_vel(_birds[i]))
+
+
+## 卫星的开普勒角速度(轨道半径单位 → 米)
+func _sat_omega(r: float) -> float:
+	return OrbitSolids.orbit_omega(r * Orb.UNIT)
+
+
+## 第 i 颗卫星此刻在 GeoFrame 里的位姿(单位):+Z 沿轨道前进方向,+Y 背向地球(对地仪器朝下)
+func _sat_pose(i: int) -> Transform3D:
+	var p: Array = _sat_params[i]
+	var a: float = p[1] + _t * _sat_omega(p[0])
+	var y := OrbitSolids.orbit_pos(p[0], a, p[2], p[3]).normalized()
+	var z := OrbitSolids.orbit_tangent(p[0], a, p[2], p[3]).normalized()
+	return Transform3D(Basis(y.cross(z).normalized(), y, z), y * float(p[0]))
+
+
+## 第 i 颗卫星此刻的速度(GeoFrame 单位坐标 / 秒):沿轨道切线,大小 = 角速度 × 半径
+func _sat_vel(i: int) -> Vector3:
+	var p: Array = _sat_params[i]
+	var a: float = p[1] + _t * _sat_omega(p[0])
+	return OrbitSolids.orbit_tangent(p[0], a, p[2], p[3]).normalized() * (_sat_omega(p[0]) * float(p[0]))
+
+
+## 航天器此刻的速度(GeoFrame 单位坐标 / 秒)
+func _bird_vel(b: Dictionary) -> Vector3:
+	var a: float = b["ph"] + _t * _bird_omega(b)
+	var v := Vector3(-sin(a), 0.0, cos(a)).rotated(Vector3.RIGHT, b["inc"]).rotated(Vector3.UP, b["node"]) * (_bird_omega(b) * float(b["r"]))
+	return Vector3(-v.z, v.y, v.x)
+
+
+## 每 0.1s 重新挑一次离玩家近的卫星(1000 颗各算一次轨道位置,不贵但也不必每帧做)
+func _scan_satellites() -> void:
+	if _player == null or not is_instance_valid(_player):
+		_player = get_tree().get_first_node_in_group("player") as Node3D
+	if _player == null:
+		return
+	var pts := PackedVector3Array()
+	pts.resize(SAT_COUNT)
+	for i in SAT_COUNT:
+		var p: Array = _sat_params[i]
+		pts[i] = OrbitSolids.orbit_pos(p[0], p[1] + _t * _sat_omega(p[0]), p[2], p[3])
+	_sat_near = OrbitSolids.nearest(pts, _geo.to_local(_player.global_position), SAT_MODEL_N, SAT_MODEL_R)
+	_sat_poses.resize(_sat_near.size())
+
+
+func _update_sat_models() -> void:
+	if _sat_model_mm == null:
+		return
+	if _t >= _sat_scan_at:
+		_scan_satellites()
+		_sat_scan_at = _t + 0.1
+	_sat_model_mm.visible_instance_count = _sat_near.size()
+	for k in _sat_near.size():
+		var pose := _sat_pose(_sat_near[k])
+		_sat_poses[k] = pose
+		_sat_model_mm.set_instance_transform(k, pose)
+
+
+## 玩家这一步的位移交给碰撞体裁决(由 flight_controller 在 _integrate_forces 里调用)。
+## 设施没在画(离地 55km 以下)或 KL_SOLIDS=0 时返回空字典 = 不拦。
+## 只对设施生效:敌机 / 靶机 / 地形不在这个判定里(撞它们算不算坠毁是另一件事)
+func resolve_player(from: Transform3D, motion: Vector3, vel: Vector3, player: RID) -> Dictionary:
+	if _field == null or not _shown:
+		return {}
+	return _field.resolve(from, motion, vel, player)
+
+
+## 碰撞体一览(冒烟 / 排查用)
+func solid_stats() -> Dictionary:
+	var out := {"enabled": _field != null, "shown": _shown, "bodies": 0, "shapes": 0,
+			"sat_models": _sat_near.size(), "vox_jobs": _vox_jobs.size(),
+			"iss_boxes": (_vox_solids.get("iss", []) as Array).size(), "hubble_boxes": (_vox_solids.get("hub", []) as Array).size()}
+	if _field != null:
+		out["bodies"] = _field.body_count()
+		out["shapes"] = _field.shape_count()
+	return out
+
+
+## 第 i 个航天器的碰撞体刚体(没有 = 无效 RID)
+func bird_body(i: int) -> RID:
+	return _bird_bodies[i]
+
+
+## 第 i 颗近处卫星的碰撞体刚体(没有 = 无效 RID)
+func sat_body(k: int) -> RID:
+	return _sat_pool[k]
+
+
+func wheel_body(i: int) -> RID:
+	return _hub_wheel_bodies[i]
+
+
+func wing_body(i: int) -> RID:
+	return _hub_wing_bodies[i]
+
+
+func ring_body() -> RID:
+	return _static_units[0]["body"]
 
 
 # ---------------------------------------------------------------- per-frame
@@ -640,12 +1023,15 @@ func set_state(sun_dir: Vector3, sun_col: Color, earth_c: Vector3, origin: Vecto
 	var vp := get_viewport().get_visible_rect().size
 	_sat_mat.set_shader_parameter("pxr", clampf(vp.y / 1080.0, 0.5, 2.0) if vp.y > 0.0 else 1.0)
 	_rail_mat.set_shader_parameter("time", _t)
-	# 居住轮自转;太阳翼一步一步地追光(停 — 缓动 — 停),翼面上的光泽因此会扫过去
+	# 居住轮自转(轮缘 1 个 g,约 35 分钟一圈);太阳翼一步一步地追光(停 — 缓动 — 停),
+	# 翼面上的光泽因此会扫过去。碰撞体每个物理帧按这些节点的位姿摆,所以转得慢不只是好看:
+	# 轮缘速度与同步轨道速度同量级,才可能跟在轮辐后面从两根辐条之间穿过去。
 	for k in _wheels.size():
-		_wheels[k].rotation.z = _t * 0.12 + float(k)
-		var u := _t * 0.05 + float(k) * 0.37
+		_wheels[k].rotation.z = _t * _wheel_omega + float(k)
+		var u := _t / WING_PERIOD + float(k) * 0.37
 		var step := floorf(u)
 		var f := u - step
 		_wings[k].rotation.y = (step + f * f * (3.0 - 2.0 * f)) * 0.6 + float(k)
-	_obs_spin.rotation.z = _t * 0.05   # 观测环绕自己的轴慢慢转
+	_obs_spin.rotation.z = _t * OBS_OMEGA   # 观测环绕自己的轴慢慢转
 	_update_birds()
+	_update_sat_models()

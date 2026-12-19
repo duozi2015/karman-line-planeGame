@@ -27,6 +27,7 @@ var _player: Node3D
 var _md: Node
 var _pos_before := 0.0
 var _switches_before := 0
+var _wall_before := 0
 var _cap: AudioEffectCapture
 var _fails := 0
 var _sq := 0.0
@@ -101,14 +102,18 @@ func _process(delta: float) -> bool:
 			_check(not _md.call("is_transitioning"), "开局 1s 后不在过渡中")
 			_pos_before = float(_md.call("ambient_position"))
 			_switches_before = int(_md.call("switches"))
+			_wall_before = Time.get_ticks_usec()
 			change_scene_to_file("res://scenes/flight_test.tscn")   # 与菜单上"出击"按钮同一条路径
 			_next_t = _t + 1.5
 		2:
 			_world = current_scene
 			_player = _world.get_node("Player")
 			var pos_now: float = float(_md.call("ambient_position"))
+			# 按"真实过去的时间"判,不按 _t:加载飞行场景那一帧会卡住(机器负载高时好几秒),_t 按帧累加跟不上,
+			# 而音频线程照样在放。接着放 = 进度前进的量和真实时间对得上;从头来 = 进度掉回小数字
+			var wall := float(Time.get_ticks_usec() - _wall_before) / 1.0e6
 			_check(int(_md.call("switches")) == _switches_before, "从菜单出击:环境曲没有换过")
-			_check(pos_now > _pos_before and pos_now - _pos_before < 3.0, "同一首曲子接着放,没有从头来(%.1fs → %.1fs)" % [_pos_before, pos_now])
+			_check(absf(pos_now - _pos_before - wall) < 0.75, "同一首曲子接着放,没有从头来(进度 %.1fs → %.1fs,真实过去 %.1fs)" % [_pos_before, pos_now, wall])
 			var wd: Node = get_first_node_in_group("wave_director")
 			_check(wd != null and wd.call("is_engaged"), "飞行场景加载后波次已开打")
 			_check(_md.call("audible_track") == MS.Track.COMBAT, "交战中:主要听到的是战斗曲")
