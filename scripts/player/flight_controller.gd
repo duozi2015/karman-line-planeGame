@@ -166,6 +166,7 @@ func _setup_spawn() -> void:
 		st.velocity = Vector3(0, 0, SPAWN_SPEED)
 	st.angular_velocity = Vector3.ZERO
 	model.trim_elevator = CRUISE_TRIM_DE  # 配平舵：手放开能稳高度
+	model.cancel_sprint()                 # 出生速度是摆出来的,不按上一次冲刺的速度往回刹
 	_teleport_pending = true              # 落位是传送,不能把"从这里到出生点"当成一步的位移去撞
 	global_transform = Transform3D(st.basis, OriginRigS.to_local(st.position))
 	linear_velocity = st.velocity
@@ -241,9 +242,14 @@ func teleport(pos: Vector3, vel: Vector3, basis: Basis = Basis.IDENTITY) -> void
 	st.velocity = vel
 	st.basis = basis
 	st.angular_velocity = Vector3.ZERO
+	cancel_sprint()
 	_teleport_pending = true
 	global_transform = Transform3D(basis, OriginRigS.to_local(pos))
 	linear_velocity = vel
+
+
+func cancel_sprint() -> void:
+	model.cancel_sprint()
 
 
 func take_damage(amount: float) -> void:

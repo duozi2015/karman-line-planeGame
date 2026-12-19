@@ -26,6 +26,8 @@ const OriginRigS = preload("res://scripts/world/origin_rig.gd")
 const Kit := OrbitKit.Kit
 
 const RING_SEG := 720                # 环体圆周分段(参考 low / medium = 720 / 1080)
+const FINE_TILE_KM := 20.0           # 壳面细部:一张贴图铺多大(公里);一个像素 ≈ 20m
+const RING_TUBE_SEGS := 10           # 环体截面的边数(正十边形)
 const SAT_COUNT := 1000              # 卫星数(参考 medium)
 const BIRD_COUNT := 10
 const SHOW_ALT := 55000.0            # 离地 55km 以上才画(大气层内天空太亮,轨道上的东西本来就看不见)
@@ -139,11 +141,13 @@ func _make_materials() -> void:
 	var plate := _plate_tex()
 	var solar := _solar_tex()
 	var rad := _radiator_tex()
+	var plates := _fine_tex(false)
+	var lamps := _fine_tex(true)
 	_mats.resize(M_COUNT)
-	_mats[M_HULL] = _hw(_lin("a4abb4"), 0.15, 0.5, plate, Vector2(1.0, 1.0), 0.45)
+	_mats[M_HULL] = _fine(_hw(_lin("a4abb4"), 0.15, 0.5, plate, Vector2(1.0, 1.0), 0.45), plates, lamps)
 	_mats[M_DARK] = _hw(_lin("4e5560"), 0.35, 0.55, null, Vector2.ONE, 0.0)
-	_mats[M_WHITE] = _hw(_lin("b4bac2"), 0.05, 0.62, plate, Vector2(1.6, 1.6), 0.35)
-	_mats[M_METAL] = _hw(_lin("9aa2ab"), 0.9, 0.38, plate, Vector2(1.2, 1.2), 0.5)
+	_mats[M_WHITE] = _fine(_hw(_lin("b4bac2"), 0.05, 0.62, plate, Vector2(1.6, 1.6), 0.35), plates, lamps)
+	_mats[M_METAL] = _fine(_hw(_lin("9aa2ab"), 0.9, 0.38, plate, Vector2(1.2, 1.2), 0.5), plates, lamps)
 	_mats[M_GOLD] = _hw(_lin("d9a84e"), 1.0, 0.32, null, Vector2.ONE, 0.0)
 	# 太阳翼:电池片贴图直接当反照率,加一点深夜蓝的自发光底
 	var panel := _hw(Color.WHITE, 0.2, 0.26, solar, Vector2.ONE, 1.0)
@@ -169,6 +173,12 @@ func _make_materials() -> void:
 	ring.set_shader_parameter("win_tex", _window_tex(1024, 64, 8, 256, 0.42, 21))
 	ring.set_shader_parameter("win_repeat", Vector2(60.0, 1.0))
 	ring.set_shader_parameter("win_gain", 1.4)
+	# 近处细部按 UV 铺:沿环 264300km / 绕管 600.6km = 440,取绕管 30 张、沿环 30 × 440 张 → 一张 20km 见方
+	ring.set_shader_parameter("fine_tex", plates)
+	ring.set_shader_parameter("fine_lights", lamps)
+	ring.set_shader_parameter("fine_repeat", Vector2(30.0 * TAU * Orb.GEO / (TAU * Orb.RING_TUBE), 30.0))
+	ring.set_shader_parameter("fine_gain", 0.55)
+	ring.set_shader_parameter("fine_light_gain", 3.0)
 	_mats[M_RING] = ring
 	# ISS / 哈勃:NASA 模型的 19 种材质被压成一种(参考 flattenModel:冷灰)
 	_mats[M_CRAFT] = _hw(Color(0.387, 0.4, 0.4208), 0.35, 0.5, null, Vector2.ONE, 0.0)
@@ -179,6 +189,56 @@ func _make_materials() -> void:
 	_sat_mat.set_shader_parameter("sun_i", 0.5)
 	_rail_mat = ShaderMaterial.new()
 	_rail_mat.shader = load("res://shaders/space_rail.gdshader")
+
+
+## 给一个受光材质开近处细部(按本地坐标三向投射:一张贴图 = FINE_TILE_KM 公里)。环体另按 UV 铺,见 _make_materials。
+## 共用材质的零件大小差几百倍、UV 尺度不一,三向投射不依赖 UV,细部在哪个零件上都是同一个真实尺寸
+func _fine(m: ShaderMaterial, plates: ImageTexture, lamps: ImageTexture) -> ShaderMaterial:
+	m.set_shader_parameter("fine_tex", plates)
+	m.set_shader_parameter("fine_lights", lamps)
+	m.set_shader_parameter("fine_tri", Orb.UNIT / (FINE_TILE_KM * 1000.0))
+	m.set_shader_parameter("fine_gain", 0.5)
+	m.set_shader_parameter("fine_light_gain", 2.5)
+	return m
+
+
+## 壳面近处的细部(两张,同一套坐标):分板缝 / 灯点。一张贴图铺 20km × 20km,一个像素 ≈ 20m:
+##   板:16 像素(313m)一格的板面明暗 + 1 像素宽的板缝;每 8 格(2.5km)一道粗缝
+##   灯:同样的格子里约 1/7 亮一个 2×2 像素(40m)的灯点,暖白为主、少量冷蓝
+## 没有它们时壳面是一整片平滑的渐变:3km/s 贴着壳飞也看不出在动。带 mipmap,离远了自动糊成平均色;
+## 着色器另外按距离淡出,所以远处看起来和加细部之前一样
+static func _fine_tex(lights: bool) -> ImageTexture:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11 if lights else 10
+	var w := 1024
+	var cell := 16
+	var img := Image.create(w, w, false, Image.FORMAT_RGB8)
+	img.fill(Color.BLACK if lights else Color(0.80, 0.82, 0.85))
+	for cy in w / cell:
+		for cx in w / cell:
+			var x := cx * cell
+			var y := cy * cell
+			if lights:
+				if rng.randf() < 0.14:
+					var warm := rng.randf() < 0.75
+					var col := (Color(1.0, 0.82, 0.55) if warm else Color(0.62, 0.82, 1.0)) * (0.45 + rng.randf() * 0.55)
+					img.fill_rect(Rect2i(x + 5, y + 5, 2, 2), col)
+					if rng.randf() < 0.3:
+						img.fill_rect(Rect2i(x + 9, y + 6, 2, 2), col * 0.7)
+			else:
+				var g := 0.72 + rng.randf() * 0.2
+				img.fill_rect(Rect2i(x, y, cell, cell), Color(g, g + 0.01, g + 0.03))
+	if not lights:
+		var seam := Color(0.42, 0.44, 0.47)
+		for k in w / cell:
+			img.fill_rect(Rect2i(k * cell, 0, 1, w), seam)
+			img.fill_rect(Rect2i(0, k * cell, w, 1), seam)
+		var seam_big := Color(0.28, 0.30, 0.33)
+		for k in 8:
+			img.fill_rect(Rect2i(k * 128, 0, 3, w), seam_big)
+			img.fill_rect(Rect2i(0, k * 128, w, 3), seam_big)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func _hw(albedo: Color, metal: float, rough: float, tex: ImageTexture, rep: Vector2, tex_gain: float) -> ShaderMaterial:
@@ -334,7 +394,7 @@ func _build_ring() -> void:
 	var geo := _unit_node("GeoFrame", OrbitS.PLANET_C, Orb.geo_basis())
 	_geo = geo
 	# 环体:主环在 XY 平面的圆环网格,绕 X 转 90° 躺进赤道面
-	var hoop := Kit._instance(Kit.torus_mesh(Orb.GEO, Orb.RING_TUBE, RING_SEG, 10), _mats[M_RING], geo)
+	var hoop := Kit._instance(Kit.torus_mesh(Orb.GEO, Orb.RING_TUBE, RING_SEG, RING_TUBE_SEGS), _mats[M_RING], geo)
 	hoop.name = "RingHoop"
 	hoop.rotation.x = PI / 2.0
 	# 两侧的细轨(上下各 3.2 单位)
@@ -760,6 +820,9 @@ func _build_solids() -> void:
 	_field.setup(get_viewport().world_3d.space)
 	var u := Orb.UNIT
 	# 同步轨道环(原点 = 地心,与 GeoFrame 同):环体和两侧细轨各一圈胶囊,斜撑 / 太阳翼是盒
+	# 已知限制:环体的碰撞面是外接圆(胶囊链),可见截面是正十边形 —— 贴着板面正中飞会悬空 4.7km,棱线处才是贴着的。
+	# 试过按可见面板铺薄板(分支 wip/space-facet-colliders):板放得准,但 Jolt 对"几十公里长的薄板 vs 十几米的盒子"
+	# 的形状扫掠会成片漏检(穿进壳里 20m 也不报),所以退回了胶囊链。要做面板碰撞得自己写一道盒子扫掠兜底(OBB–OBB)
 	var flat := Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3.ZERO)      # 与画面节点同一个 rotation.x = 90°
 	var ring: Array = []
 	ring.append_array(OrbitSolids.torus_chain(Orb.GEO * u, Orb.RING_TUBE * u, flat))

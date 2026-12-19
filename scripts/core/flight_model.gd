@@ -32,6 +32,17 @@ var redout_intensity := 0.0
 var trim_elevator := 0.0      # 配平升降舵偏置（-1..1），杆量叠加其上
 var rocket_active := false    # 卡门火箭模式(供 HUD/尾焰消费)
 
+# —— 太空冲刺 ——
+# 轨道设施是行星级的大尺度(枢纽轮半径 1019km,环长 26 万 km),3km/s 的轨道速度在里面飞半天看不出画面在变。
+# 冲线(130km)以上按住加力 = 冲刺:飞行计算机把发动机推到 SPRINT_ACCEL(不看油门);松开后自动刹回冲刺开始时的速度,
+# 所以冲多远是可预期的(加速多久就刹多久),不会冲过头一头扎进设施,也不用再加一个刹车键。
+const SPRINT_MIN_ALT := 130000.0     # 卡门线以上才有的东西:8~130km 的火箭爬升保持原样
+const SPRINT_ACCEL := 2000.0         # m/s²:3km/s → 60km/s 要 30s
+const SPRINT_VMAX := 200000.0        # m/s:枢纽之间 44000km 约 5 分钟
+var sprint := false                  # 正在冲刺(供 HUD / 尾焰消费)
+var sprint_brake := false            # 松开加力后飞行计算机在往回刹
+var _sprint_base := -1.0             # 这次冲刺开始时的速度;<0 = 没在冲刺也不在回刹
+
 var _alpha := 0.0
 var _beta := 0.0
 var _speed := 0.0
@@ -74,6 +85,20 @@ func step(inputs, dt: float) -> void:
 			rocket_active = true
 			body_force.z += 880.0 * p.mass   # 沿机体轴 +880 m/s²
 
+	# —— 太空冲刺:冲线以上按住加力 → 沿机体轴 SPRINT_ACCEL(回刹在下面的"飞行计算机"一节) ——
+	sprint = false
+	sprint_brake = false
+	if alt > SPRINT_MIN_ALT:
+		if inputs.afterburner:
+			if _sprint_base < 0.0:
+				_sprint_base = speed            # 记下冲刺前的速度:松开后刹回到它
+			sprint = true
+			if speed < SPRINT_VMAX:
+				# 最后一步只补到上限,不超出
+				body_force.z += minf(SPRINT_ACCEL, (SPRINT_VMAX - speed) / dt) * p.mass
+	else:
+		_sprint_base = -1.0
+
 	# —— 牛顿重力(行星中心在 (0,-R,0),地表重力≈9.82 随高度缓降) ——
 	var g_vec: Vector3 = ORB.gravity_at(st.position)
 	var world_force: Vector3 = st.basis * body_force + g_vec * p.mass
@@ -85,6 +110,16 @@ func step(inputs, dt: float) -> void:
 		var fwd: Vector3 = st.basis * Vector3(0, 0, 1)
 		var v_perp: Vector3 = st.velocity - fwd * st.velocity.dot(fwd)
 		st.velocity -= v_perp * (1.0 - exp(-dt * 1.6))
+
+	# —— 冲刺后的回刹(同一个飞行计算机):沿速度反方向减速,回到冲刺前的速度为止 ——
+	if alt > SPRINT_MIN_ALT and _sprint_base >= 0.0 and not inputs.afterburner:
+		var over: float = st.velocity.length() - _sprint_base
+		if over > 1.0:
+			st.velocity -= st.velocity.normalized() * minf(SPRINT_ACCEL * dt, over)
+			sprint_brake = true
+		if st.velocity.length() - _sprint_base <= 1.0:
+			_sprint_base = -1.0                 # 刹到了:这一步就不算在回刹
+			sprint_brake = false
 
 	# —— 操纵（舵面气动力矩） ——
 	_apply_surfaces(inputs, speed, alpha, beta, q, dt, p)
@@ -181,4 +216,11 @@ func get_debug_snapshot() -> Dictionary:
 		"throttle": state.throttle,
 		"afterburner": state.afterburner,
 		"rocket": rocket_active,
+		"sprint": sprint,
+		"sprint_brake": sprint_brake,
 	}
+
+
+## 出生 / 重生 / 瞬移之后调用:速度是被摆出来的,不能再按上一次冲刺的速度往回刹
+func cancel_sprint() -> void:
+	_sprint_base = -1.0

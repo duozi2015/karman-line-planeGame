@@ -392,7 +392,7 @@ func _process(delta: float) -> void:
 	var bw := _thr_bg.size.x * clampf(thr, 0.0, 1.0)
 	if absf(_thr_bar.size.x - bw) > 0.6:
 		_thr_bar.size = Vector2(bw, 6)
-	_set_text(_afb_tag, "AFB" if snap.get("afterburner", false) else "")
+	_set_text(_afb_tag, "SPRINT" if snap.get("sprint", false) else ("AFB" if snap.get("afterburner", false) else ""))
 	# 告警优先级:MISSILE > STALL
 	var missile_warn := false
 	for e in get_tree().get_nodes_in_group("enemies"):
@@ -516,21 +516,31 @@ func _draw_spd_tape() -> void:
 	var sz := _spd_tape.size
 	var cx := 56.0
 	var mid := sz.y / 2.0
-	var px_per := 0.26   # 每 m/s 像素
+	# 4km/s 以上(太空冲刺)改用 km/s:1km/s = 40px、每 1km/s 一格;否则 50m/s 一格的刻度会糊成一片、数字有五六位
+	var ks := spd >= 4000.0
+	var shown := spd / 1000.0 if ks else spd
+	var px_per := 40.0 if ks else 0.26   # 每单位像素(m/s 或 km/s)
+	var n_step := 1 if ks else 50
+	var major_every := 2 if ks else 100
+	var half := sz.y / 2.0 / px_per
 	_spd_tape.draw_line(Vector2(cx, 0), Vector2(cx, sz.y), GLASS_LINE, 1.2)
-	var step := 50.0
-	var first := int(floor((spd - sz.y / 2.0 / px_per) / step) * step)
-	var last := int(ceil((spd + sz.y / 2.0 / px_per) / step) * step)
+	var first := int(floor((shown - half) / float(n_step)) * n_step)
+	var last := int(ceil((shown + half) / float(n_step)) * n_step)
 	var k := first
 	while k <= last:
-		var y: float = mid + (float(k) - spd) * px_per
-		var major := k % 100 == 0
+		var y: float = mid + (float(k) - shown) * px_per
+		var major := k % major_every == 0
 		_spd_tape.draw_line(Vector2(cx, y), Vector2(cx + (12 if major else 6), y), ICE_DIM, 1.2)
 		if major:
 			_spd_tape.draw_string(F_MONO, Vector2(cx + 16, y + 4), str(k), HORIZONTAL_ALIGNMENT_LEFT, 44, 11, ICE_DIM)
-		k += step
+		k += n_step
 	# 当前值框
+	var box := 64.0 if ks else 60.0
 	_spd_tape.draw_polygon(
-		PackedVector2Array([Vector2(cx - 6, mid - 12), Vector2(cx + 60, mid - 12), Vector2(cx + 60, mid + 12), Vector2(cx - 6, mid + 12)]),
+		PackedVector2Array([Vector2(cx - 6, mid - 12), Vector2(cx + box, mid - 12), Vector2(cx + box, mid + 12), Vector2(cx - 6, mid + 12)]),
 		PackedColorArray([GLASS_BG]))
-	_spd_tape.draw_string(F_ORBITRON, Vector2(cx, mid + 5), "%4.0f" % spd, HORIZONTAL_ALIGNMENT_LEFT, 60, 15, Color.WHITE)
+	if ks:
+		_spd_tape.draw_string(F_ORBITRON, Vector2(cx, mid + 5), "%3.1f" % shown, HORIZONTAL_ALIGNMENT_LEFT, box, 15, Color.WHITE)
+		_spd_tape.draw_string(F_MONO, Vector2(cx, mid + 25), "KM/S", HORIZONTAL_ALIGNMENT_LEFT, 44, 10, ICE_DIM)
+	else:
+		_spd_tape.draw_string(F_ORBITRON, Vector2(cx, mid + 5), "%4.0f" % spd, HORIZONTAL_ALIGNMENT_LEFT, box, 15, Color.WHITE)

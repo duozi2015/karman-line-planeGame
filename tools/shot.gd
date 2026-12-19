@@ -10,6 +10,7 @@
 ##   --vel=x,y,z     配合 --pos:瞬移后给这个速度(m/s,世界系);省略 = 0
 ##   --fwd=x,y,z --up=x,y,z   配合 --pos:瞬移后的机头 / 机腹朝向(master 坐标;省略 = 不转、世界 Y 朝上)
 ##   --look=x,y,z    自由机位:站在玩家位置看这个 master 坐标(等价于算好 --cam=yaw,pitch)
+##   --hold=名1,名2   从第 5 帧起一直按着这些 action(如 afterburner、throttle_up)
 ##   --probe          每 10 帧打一行 master 位置 / 速度 / 高度,结束时打印 ISS / 哈勃的位置
 ##   SHOT_PERF=1      关垂直同步、不限帧,审计行里报后 40 帧的平均帧耗时与 draw call / 三角形数(粗测,受机器负载影响)
 ##   其余 --space/--alt 原样交给游戏(GameSession 解析),截的就是玩家实际看到的画面。
@@ -30,6 +31,7 @@ var _pos := Vector3(INF, INF, INF)
 var _vel := Vector3.ZERO
 var _fwd := Vector3(INF, INF, INF)
 var _up := Vector3.UP
+var _hold: PackedStringArray = []
 var _look := Vector3(INF, INF, INF)
 var _perf := false
 var _perf_t0 := 0
@@ -91,6 +93,8 @@ func _init() -> void:
 			var q := a.get_slice("=", 1).split(",")
 			if q.size() == 3:
 				_up = Vector3(float(q[0]), float(q[1]), float(q[2]))
+		elif a.begins_with("--hold="):
+			_hold = a.get_slice("=", 1).split(",")
 
 
 func _process(_delta: float) -> bool:
@@ -99,6 +103,9 @@ func _process(_delta: float) -> bool:
 	for a in InputMap.get_actions():
 		if Input.is_action_pressed(a):
 			Input.action_release(a)
+	for a in _hold:                         # --hold=afterburner,...:这几个 action 从第 5 帧起一直按着
+		if _f >= 5:
+			Input.action_press(a)
 	if _f == 1:
 		# 窗口尺寸显式钉死(--resolution 偶发不生效时窗口会按屏幕原生分辨率全屏弹出)
 		var rs := OS.get_environment("SHOT_RES").split("x")

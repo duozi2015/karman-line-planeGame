@@ -96,11 +96,12 @@ static func elevator_master(k: int) -> Vector3:
 
 
 ## —— 出生点:--space ring ——
-## 站在 0 号枢纽站斜外侧:沿环向东 46 单位(≈2930km)、再背离地心 40 单位(≈2548km),机头精确指向枢纽中心
-## (轮子角半径约 15°)。这样圆环是一道穿过画面的弧线,而地心在机头左侧约 49° —— 落在追尾相机视野的左缘。
+## 站在 0 号枢纽站斜外侧、离枢纽中心 2000km(轮子半径 1019km → 占画面约 1/3):沿环向东 23.65 单位、再背离地心 20.57 单位,
+## 机头精确指向枢纽中心。圆环是一道穿过画面的弧线,地心在机头左侧约 49°。
+## 曾经在 3880km 外(46 / 40 单位):轮子只有 15° 大,以 3km/s 要 21 分钟才到,飞半天看不出画面在变。
 ## 站在环上本身看枢纽是不行的:环上一点看地心正好在侧面 90°,画面里只有环没有地球。
-const RING_SPAWN_ALONG := 46.0
-const RING_SPAWN_OUT := 40.0
+const RING_SPAWN_ALONG := 23.65
+const RING_SPAWN_OUT := 20.57
 
 static func ring_spawn_master() -> Transform3D:
 	var hb := hub_basis_master(0)

@@ -68,7 +68,7 @@ func _process(delta: float) -> void:
 	visible = afb
 	if not afb:
 		return
-	var boost := 2.5 if rocket else 1.0
+	var boost := 2.5 if rocket else (1.6 if snap.get("sprint", false) else 1.0)   # 冲刺:喷流更长更亮
 	# 高频闪烁(参考 flygame:双层各自相位,读作喷流湍流而非闪烁噪点)
 	var f1 := 0.78 + 0.22 * (sin(_t * 93.0) * 0.5 + 0.5) + randf_range(-0.05, 0.05)
 	var f2 := 0.9 + 0.18 * (sin(_t * 141.0 + 1.3) * 0.5 + 0.5)
