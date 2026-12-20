@@ -23,6 +23,8 @@ var _y120 := 0.0
 var _hx240 := 0.0
 var _shown_while_dead := false
 var _explosion_seen := false
+var _cam_kick_seen := false
+var _boom_audio_seen := false
 var _loaded := false
 
 
@@ -60,6 +62,17 @@ func _process(_delta: float) -> bool:
 			for n in root.find_children("*", "GPUParticles3D", true, false):
 				if (n as GPUParticles3D).emitting:
 					_explosion_seen = true
+		if not _cam_kick_seen:
+			# 爆炸的镜头震动:相机要在 "cam" 分组里(以前分组是空的,震动调用全部落空),而且真的被踢到
+			for c in root.get_tree().get_nodes_in_group("cam"):
+				if c is Camera3D and float(c.get("_kick")) > 0.0:
+					_cam_kick_seen = true
+		if not _boom_audio_seen:
+			# 爆炸音:一次性播放器在放、音量听得见(不是留在建它时的 -60dB 上)
+			for s in root.get_tree().get_nodes_in_group("engine_sfx"):
+				var ap = s.get("_boom")
+				if ap != null and (ap as AudioStreamPlayer).playing and (ap as AudioStreamPlayer).volume_db > -20.0:
+					_boom_audio_seen = true
 
 	if _f <= DURATION_FRAMES:
 		# 输入脚本(物理帧):0-120 拉起 · 121-144 D 横滚压坡 + 145-240 拉杆右转 · 240-360 推杆俯冲+油门加满 ·
@@ -173,6 +186,12 @@ func _process(_delta: float) -> bool:
 		ok = false
 	if not _explosion_seen:
 		printerr("SMOKE FAIL: 坠毁时没有生成爆炸粒子")
+		ok = false
+	if not _cam_kick_seen:
+		printerr("SMOKE FAIL: 坠毁的爆炸没有踢到相机(相机不在 cam 分组,或 kick 没生效)")
+		ok = false
+	if not _boom_audio_seen:
+		printerr("SMOKE FAIL: 坠毁时没有播放爆炸音(或音量听不见)")
 		ok = false
 	if not _player.visible:
 		printerr("SMOKE FAIL: 重生后机体没有重新显示")

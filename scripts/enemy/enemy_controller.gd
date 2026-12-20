@@ -81,7 +81,7 @@ func _die() -> void:
 	if _dead_fx_done:
 		return
 	_dead_fx_done = true
-	Explosion.spawn(get_tree().root, model.state.position, false)
+	Explosion.spawn(get_tree().root, global_position, false)   # 节点坐标:浮动原点挪动后 master 坐标会和画面对不上
 	get_tree().call_group("wave_director", "on_enemy_dead", self)
 	var t := get_tree().create_timer(1.2)
 	t.timeout.connect(queue_free)

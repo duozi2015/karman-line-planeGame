@@ -16,6 +16,7 @@ var _alarm: AudioStreamPlayer
 var _gun: AudioStreamPlayer
 var _msl: AudioStreamPlayer
 var _shimmer: AudioStreamPlayer
+var _boom: AudioStreamPlayer          # 爆炸(一次性,音量随距离)
 var _alarm_cd := 0.0
 
 
@@ -84,6 +85,7 @@ func _ready() -> void:
 	_shimmer.volume_db = -60.0
 	add_child(_shimmer)
 	_shimmer.play()
+	_boom = _mk_player(_boom_wav(), -60.0)
 
 
 ## 机炮 bursts:短噪声脉冲(每发调用一次,武器脚本经 engine_sfx 组触发)
@@ -96,6 +98,43 @@ func gun_burst() -> void:
 func missile_launch() -> void:
 	if _msl != null:
 		_msl.play()
+
+
+## 爆炸:一次性播放,音量随爆点到本机的距离衰减(50m 内基本满音量,2.5km 外约 -32dB)。pos 是节点坐标
+func explosion_at(pos: Vector3, big: bool) -> void:
+	if _boom == null:
+		return
+	var body := get_parent() as Node3D
+	var dist := 0.0
+	if body != null:
+		dist = body.global_position.distance_to(pos)
+	_boom.volume_db = lerpf(-1.0, -33.0, clampf(dist / 2500.0, 0.0, 1.0)) + (5.0 if big else 0.0)
+	_boom.pitch_scale = (0.82 if big else 1.0) * randf_range(0.94, 1.06)
+	_boom.play()
+
+
+## 爆炸声:低频轰(90Hz 扫到 30Hz)+ 一层很快散掉的白噪 + 棕噪声尾,共 1.8s
+static func _boom_wav() -> AudioStreamWAV:
+	var n := int(SR * 1.8)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var last := 0.0
+	var phase := 0.0
+	for i in n:
+		var t := float(i) / SR
+		var env := exp(-t / 0.5)
+		phase += TAU * (30.0 + 60.0 * exp(-t / 0.12)) / SR
+		var thump := sin(phase) * env
+		last = (last + 0.08 * (randf() * 2.0 - 1.0)) / 1.08
+		var noise := (randf() * 2.0 - 1.0) * 0.5 * exp(-t / 0.1) + last * 2.4 * env
+		var s := thump * 0.95 + noise * 0.7
+		data.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 30000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = SR
+	w.stereo = false
+	w.data = data
+	return w
 
 
 ## 预生成机炮声:30ms 白噪 × 快速衰减 × 两次叠加(闷响+脆响)

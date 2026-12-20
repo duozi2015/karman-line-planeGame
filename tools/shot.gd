@@ -16,6 +16,8 @@
 ##                    要看"按住 D 1.6s 后的坡度"这种瞬间必须用这个:N = 5 + 物理秒数 × 60
 ##   --tl=动作@起-止,…  输入时间线(物理帧,配合 --pframes):如 --tl=roll_right@5-23,pitch_up@24-110
 ##                    = 先按 0.3s 横滚压坡度,松开再一直拉杆。拍"先滚后拉"这种序列用
+##   --boom=距离,帧[,big]  在第"帧"个物理帧,于机头前方"距离"米处(节点坐标)炸一个爆炸(看特效用:
+##                    以天空为背景、不受地形遮挡)。第三个参数写 big 是玩家坠毁那种大爆炸
 ##   --probe          每 10 帧打一行 master 位置 / 速度 / 高度,结束时打印 ISS / 哈勃的位置
 ##   SHOT_PERF=1      关垂直同步、不限帧,审计行里报后 40 帧的平均帧耗时与 draw call / 三角形数(粗测,受机器负载影响)
 ##   其余 --space/--alt 原样交给游戏(GameSession 解析),截的就是玩家实际看到的画面。
@@ -48,6 +50,7 @@ var _noshadow := false
 var _back := 0.0
 var _pframes := false
 var _tl: Array = []                # [[动作名, 起始物理帧, 结束物理帧], ...]
+var _boom := Vector3(INF, INF, INF)  # x=距离 y=物理帧 z=1 表示大爆炸
 var _last_pf := -1
 
 
@@ -106,6 +109,10 @@ func _init() -> void:
 				_up = Vector3(float(q[0]), float(q[1]), float(q[2]))
 		elif a.begins_with("--hold="):
 			_hold = a.get_slice("=", 1).split(",")
+		elif a.begins_with("--boom="):
+			var q := a.get_slice("=", 1).split(",")
+			if q.size() >= 2:
+				_boom = Vector3(float(q[0]), float(q[1]), 1.0 if q.size() > 2 and q[2] == "big" else 0.0)
 		elif a.begins_with("--tl="):
 			for item in a.get_slice("=", 1).split(","):
 				var at: PackedStringArray = item.split("@")
@@ -115,12 +122,14 @@ func _init() -> void:
 
 
 func _process(_delta: float) -> bool:
-	_f += 1
 	if _pframes:
+		# 只在物理计数器变化的那个渲染帧上推进脚本、_f 才 +1(120Hz 屏上每两个渲染帧推进一次)。
+		# 曾把 _f += 1 写在这段前面:计数每秒涨 120、物理只走 60 步,所有 --pframes 截图都抓在一半的时间上
 		var pf := int(Engine.get_physics_frames())
 		if pf == _last_pf:
-			return false          # 还在同一个物理帧里:不推进脚本
+			return false
 		_last_pf = pf
+	_f += 1
 	# 无人值守:每帧松开全部 action,屏蔽真实键鼠对画面的干扰
 	for a in InputMap.get_actions():
 		if Input.is_action_pressed(a):
@@ -170,6 +179,11 @@ func _process(_delta: float) -> bool:
 			var fy: Vector3 = (_up - fz * _up.dot(fz)).normalized()
 			tbasis = Basis(fy.cross(fz).normalized(), fy, fz)
 		(_world.get_node_or_null("Player")).teleport(_pos, _vel, tbasis)
+	if _f == int(_boom.y) and _boom.x != INF:
+		var tb := _world.get_node_or_null("Player") as Node3D
+		var at: Vector3 = tb.global_position + tb.global_transform.basis.z * _boom.x
+		Explosion.spawn(root, at, _boom.z > 0.5)
+		print("SHOT: boom at %s (tick %d)" % [str(at), _f])
 	if _f == 8 and (_cam.x != INF or _look.x != INF):
 		if _look.x != INF:
 			var d: Vector3 = _look - (_world.get_node("Player") as Node3D).get_master_position()

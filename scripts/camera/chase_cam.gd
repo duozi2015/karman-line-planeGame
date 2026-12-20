@@ -1,6 +1,7 @@
 # res://scripts/camera/chase_cam.gd
 ## T7 追尾相机:滞后跟随 + 速度 FOV + G 位移 + 条件性抖动(仅失速/过载时)。
 ## 手感设计(design.md §2/§7):急转弯"机身先行、相机咬住",平时零抖动。
+## 事件震动(爆炸、开炮):节点在 "cam" 分组里,爆炸 / 武器用 call_group("cam", "kick", 强度) 踢它。
 
 extends Camera3D
 
@@ -20,6 +21,8 @@ var _prev_target := Vector3.ZERO
 var _has_prev := false
 var _up_hint := Vector3.UP
 
+const KICK_DEG := 1.1               # 每单位震动强度对应的镜头转动幅度(度)
+
 
 ## 外部事件踢动(爆炸/导弹告警,0..1):叠加到条件抖动上,指数衰减
 func kick(strength: float) -> void:
@@ -27,6 +30,7 @@ func kick(strength: float) -> void:
 
 
 func _ready() -> void:
+	add_to_group("cam")              # 爆炸 / 武器靠这个分组找到相机(以前没进分组,震动调用全部落空)
 	_target = get_node_or_null(target_path) as Node3D
 	if _target:
 		_pos = _want_pos(_target, 0.0)
@@ -109,3 +113,9 @@ func _process(delta: float) -> void:
 	if _up_hint.length_squared() > 1e-6:
 		_up_hint = _up_hint.normalized()
 	look_at(look, _up_hint)
+	# 事件震动做成镜头转动:位置平移在 50m 跟随距离上只有零点几像素,接通了也看不出
+	if _kick > 0.01:
+		var kt := Time.get_ticks_msec() / 1000.0
+		rotate_object_local(Vector3.UP, sin(kt * 61.0) * _kick * deg_to_rad(KICK_DEG))
+		rotate_object_local(Vector3.RIGHT, sin(kt * 47.0 + 1.3) * _kick * deg_to_rad(KICK_DEG))
+		rotate_object_local(Vector3.FORWARD, sin(kt * 53.0 + 0.4) * _kick * deg_to_rad(KICK_DEG) * 0.5)

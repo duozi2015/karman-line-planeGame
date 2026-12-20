@@ -24,6 +24,7 @@ func _process(_delta: float) -> bool:
 	_roll()
 	_low_speed()
 	_g_effects()
+	print("PROBE: DONE")
 	quit(0)
 	return true
 
