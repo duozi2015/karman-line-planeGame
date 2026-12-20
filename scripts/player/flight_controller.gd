@@ -1,9 +1,14 @@
 # res://scripts/player/flight_controller.gd
-## T7 — 玩家飞行控制器：读输入 → FlightModel → 写回刚体。
+## M1 — 玩家飞行控制器：读输入 → FlightModel → 写回刚体。
 ## 挂在 Player 场景根节点（RigidBody3D）上。
-## 控制（可在项目设置重绑）：
-##   W/S 俯仰 · A/D 横滚 · Q/E 偏航 · ↑/↓ 油门
-## 出生即处于配平巡航（低头升重、推力=阻力），手放开能稳高度。
+## 控制（可在项目设置重绑；键位契约由 tests/test_input_contract.gd 锁在 project.godot 上）。
+## 键盘四轴是默认方案（design.md §12：无鼠标指向飞行；用户 2026-12-20 确认）：
+##   S/W 拉杆 / 推杆（抬头 / 俯冲）· A/D 横滚（压坡度把升力矢量指过去，拉杆就朝那边转；松手缓慢回平）
+##   Shift / Ctrl 油门 + / − · 空格 加力 · X 减速板
+## 俯仰方向是"杆往后拉 = 抬头"：键盘 S、手柄摇杆往后拉都是抬头（参照皇牌空战 7 默认），
+## GameSession.invert_pitch 可以整体反转。
+## 键盘按下做斜坡、所有杆量再做一阶滤波，所以一按到底的键也能有平滑的杆量。
+## 出生是定高度平飞，手放开航迹保持不变。
 
 extends RigidBody3D
 
@@ -14,20 +19,29 @@ const OrbitStruct = preload("res://scripts/core/orbit_structures.gd")
 const CI = preload("res://scripts/core/control_inputs.gd")
 const DamageModel = preload("res://scripts/core/damage.gd")
 
-# 配平巡航初始条件（与 T5 测试一致：V=250、α_trim=1.42°、油门 0.326、配平舵 δe=0.081）
 const SPAWN_ALT := 2000.0
-const SPAWN_ALPHA := 0.02485
 const SPAWN_SPEED := 250.0
-const SPAWN_THROTTLE := 0.326
-const CRUISE_TRIM_DE := 0.081
+const SPAWN_THROTTLE := 0.42        # 250m/s 平飞时推力 ≈ 阻力
 const RESPAWN_ALT := 2000.0
 const SPAWN_SPACE_ALT := 300000.0   # --space 默认高度:300km 近地轨道(LOW ORBIT)
+
+const RAMP_UP := 0.15               # s：按键从 0 到满杆
+const RAMP_DOWN := 0.12             # s：松开从满杆回中
+const MOUSE_STEER_GAIN := 0.0022    # 每像素相对位移给多少杆量（鼠标操纵，可选）
+const MOUSE_STEER_TAU := 0.30       # s：鼠标摇杆自己回中的速度
+
+## 坠毁（撞地 / 撞山）：特效、音效、对局导演都听它
+signal crashed(cause: String)
 
 var model = FM.new()
 var damage = DamageModel.new()
 var _throttle := SPAWN_THROTTLE
 var _snapshot: Dictionary = {}
 var _respawn_timer := -1.0
+var _k_pitch := 0.0                 # 键盘斜坡后的杆量
+var _k_roll := 0.0                  # A/D 横滚
+var _mouse_stick := Vector2.ZERO    # 鼠标虚拟摇杆（弹簧回中）
+var _want_mouse_steer := false      # 运行中按下鼠标左键 + 右键以外的移动时才接管（见 GameSession.mouse_steer）
 
 const RESPAWN_DELAY := 2.0
 
@@ -36,8 +50,8 @@ const RESPAWN_DELAY := 2.0
 @export var terrain_path: NodePath   # 指向 Terrain3D,用于地形感知防穿护栏
 const MODEL_FILES := {"racer": "res://assets/models/player/craft_racer.glb"}
 
-## 横滚方向开关：true=按下 D 时横滚反向（若手感/D键方向不符可在此翻转）
-@export var invert_roll := true
+## 横滚方向开关：true=按下 D 时向左滚（若手感/D键方向不符可在此翻转）
+@export var invert_roll := false
 
 ## 模型横向微调（修正横滚观感偏心）：正=向右(+X)，负=向左(-X)
 @export var model_x_offset := 0
@@ -59,6 +73,8 @@ func _ready() -> void:
 	# 模型也跟着停摆 —— 顶在空间站外壳上速度归零时会卡死。这个刚体永远不许睡。
 	can_sleep = false
 	_ensure_input_actions()
+	if GameSession.mouse_steer:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED     # 鼠标操纵:光标别撞窗口边
 	# 主菜单选择的机型(会话单例)
 	if has_node("Model") == false and Engine.get_main_loop().root.get_node_or_null("GameSession") != null:
 		model_name = GameSession.selected_model
@@ -67,6 +83,11 @@ func _ready() -> void:
 	_terrain = get_node_or_null(terrain_path) as Terrain3D
 	if _terrain != null:
 		_terrain_data = _terrain.get_data()
+
+
+func _exit_tree() -> void:
+	# 回主菜单 / 关卡重开:把光标还回去(鼠标操纵时它在飞行中是被捕获的)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 ## 加载真实模型替换占位盒（若场景里已手动放模型则跳过）
@@ -125,12 +146,12 @@ func _ensure_input_actions() -> void:
 	## 卡门线输入方案(design.md §12):project.godot 已定义全部 action(键鼠+手柄双映射)。
 	## 这里只补"缺失 action"的键盘兜底,绝不 erase 已有事件——否则会抹掉手柄映射。
 	var defs := {
-		"pitch_up": KEY_W, "pitch_down": KEY_S,
+		"pitch_up": KEY_S, "pitch_down": KEY_W,       # 拉杆 = 抬头 = S(与 project.godot 一致)
 		"roll_left": KEY_A, "roll_right": KEY_D,
-		"yaw_left": KEY_Q, "yaw_right": KEY_E,
-		"throttle_up": KEY_UP, "throttle_down": KEY_DOWN,
-		# 战斗按键兜底(设计主键:鼠标左键=gun、右键=missile、L3=flare)
-		"gun": KEY_SPACE, "missile": KEY_M, "flare": KEY_C,
+		"throttle_up": KEY_SHIFT, "throttle_down": KEY_CTRL,
+		"brake": KEY_X,
+		# 战斗按键兜底(设计主键:鼠标左键=gun、右键=missile、F=flare)
+		"gun": KEY_SPACE, "missile": KEY_M, "flare": KEY_F,
 	}
 	for action in defs:
 		if not InputMap.has_action(action):
@@ -162,14 +183,15 @@ func _setup_spawn() -> void:
 		_throttle = 0.0
 	else:
 		st.position = Vector3(0, SPAWN_ALT, 0)
-		st.basis = Basis(Vector3.RIGHT, -SPAWN_ALPHA)  # 抬头 1.42°
+		st.basis = Basis.IDENTITY
 		st.velocity = Vector3(0, 0, SPAWN_SPEED)
+		_throttle = SPAWN_THROTTLE
 	st.angular_velocity = Vector3.ZERO
-	model.trim_elevator = CRUISE_TRIM_DE  # 配平舵：手放开能稳高度
-	model.cancel_sprint()                 # 出生速度是摆出来的,不按上一次冲刺的速度往回刹
+	model.reset_for_spawn()              # 加力回满、坡度偏移清零、不按上一次冲刺的速度往回刹
 	_teleport_pending = true              # 落位是传送,不能把"从这里到出生点"当成一步的位移去撞
 	global_transform = Transform3D(st.basis, OriginRigS.to_local(st.position))
 	linear_velocity = st.velocity
+	visible = true                        # 死亡期间机体是隐藏的
 
 
 func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
@@ -183,14 +205,15 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 		s.linear_velocity = Vector3.ZERO
 		s.angular_velocity = Vector3.ZERO
 		return
-	# 坠地重生护栏:地形感知(撞山/落水都拉回),无地形时退回绝对高度判据
+	# 坠地护栏:地形感知。查的是玩家脚下这一点的地形高度(节点坐标,地形在节点原点);
+	# 曾经查的是场景根节点的位置(恒在原点,高度约 180m),等于"海拔低于 182m 才算坠地",山区里撞山直接穿过去。
 	var g_h := -1e9
 	if _terrain_data != null and _terrain != null:
-		g_h = _terrain_data.get_height((get_parent() as Node3D).global_position)
+		g_h = _terrain_data.get_height(global_position)
 	# 判据用"到地心的距离 − 半径",不能用 position.y:y 只是地形坪正上方的高度,飞到星球背面
 	# (master y < 0)时会被当成坠地拉回出生点。在地形坪上空两者相等;远离地形坪时阈值退回 1m = 行星护栏。
 	if OrbitS.altitude(model.state.position) < maxf(g_h + 2.5, 1.0):
-		_setup_spawn()
+		crash("terrain")
 
 	var dt: float = s.step
 	var ci = _read_inputs(dt)
@@ -257,42 +280,86 @@ func take_damage(amount: float) -> void:
 	damage.take_damage(amount)
 	if damage.is_dead() and was > 0.0:
 		_respawn_timer = RESPAWN_DELAY
+		_die()
+		crashed.emit("shot_down")
+
+
+## 坠毁(撞地 / 撞山):走同一条重生流程,原因不一样(特效 / 对局导演听 crashed 的参数)
+func crash(cause: String) -> void:
+	if damage.is_dead():
+		return
+	model.state.velocity = Vector3.ZERO
+	damage.take_damage(9999.0)
+	_respawn_timer = RESPAWN_DELAY
+	_die()
+	crashed.emit(cause)
 
 
 func is_dead() -> bool:
 	return damage.is_dead()
 
 
+## 坠毁 / 被击落的共同部分:原地爆炸、机体消失。
+## 以前 crashed 信号没有任何监听者,死亡的两秒里画面上还停着一架完好的飞机,然后悄悄出现在出生点。
+## 坐标用节点系(浮动原点下不等于 master 坐标);爆炸特效内部的相机震动走 "cam" 分组,相机重做(M2)时接上
+func _die() -> void:
+	Explosion.spawn(get_tree().root, global_position, true)
+	visible = false
+
+
+## 鼠标操纵(可选,默认关):相对位移推一个弹簧回中的虚拟摇杆。下 = 拉杆,右 = 右转
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and GameSession.mouse_steer and not get_tree().paused:
+		_mouse_stick += Vector2(event.relative.x, -event.relative.y) * MOUSE_STEER_GAIN
+		_mouse_stick = _mouse_stick.limit_length(1.0)
+
+
+## 朝目标杆量走:往大走用按下斜坡,往回走用松开斜坡
+static func _ramp(cur: float, target: float, k_up: float, k_down: float) -> float:
+	return cur + (target - cur) * (k_up if absf(target) > absf(cur) else k_down)
+
+
 func _read_inputs(dt: float) -> RefCounted:
 	var ci = CI.new()
-	# 方向契约（务必测试锁定）：W 抬头、D 右滚、E 右偏航 —— get_axis 已约定方向
-	var roll: float = Input.get_axis("roll_left", "roll_right")
+	# 键盘先过斜坡。方向契约:action 的正负在 tests/test_maneuver.gd 锁模型、tests/test_input_contract.gd 锁键位
+	var k_up: float = 1.0 - exp(-dt / RAMP_UP)
+	var k_down: float = 1.0 - exp(-dt / RAMP_DOWN)
+	var roll_ax: float = Input.get_axis("roll_left", "roll_right")
 	if invert_roll:
-		roll = -roll
-	ci.pitch = Input.get_axis("pitch_down", "pitch_up")
+		roll_ax = -roll_ax
+	_k_pitch = _ramp(_k_pitch, Input.get_axis("pitch_down", "pitch_up"), k_up, k_down)
+	_k_roll = _ramp(_k_roll, roll_ax, k_up, k_down)
+	# 鼠标摇杆自己回中
+	_mouse_stick *= exp(-dt / MOUSE_STEER_TAU)
+	if _mouse_stick.length_squared() < 1.0e-6:
+		_mouse_stick = Vector2.ZERO
+	ci.pitch = clampf(_k_pitch + _mouse_stick.y, -1.0, 1.0)
+	ci.roll = _k_roll
+	ci.turn = _mouse_stick.x           # 鼠标操纵(可选)的横移 = 自动压坡度的转弯;键盘 A/D 不走这条
+	ci.yaw = Input.get_axis("yaw_left", "yaw_right")
 	if GameSession.invert_pitch:
 		ci.pitch = -ci.pitch
-	ci.roll = roll
-	ci.yaw = Input.get_axis("yaw_left", "yaw_right")
 	# 遥控器 profile（FS-i6 等，design.md §12）：命中设备时轴直读覆盖上面全部，
-	# 油门可为绝对模式（杆不回中）。标准手柄/键盘不受影响。
+	# 油门可为绝对模式（杆不回中）。标准手柄 / 键盘不受影响。
 	var binding: Variant = AxisMap.active_binding()
 	if binding != null:
 		var c: Dictionary = AxisMap.axis_contributions(binding["profile"], binding["raw"])
-		var prof_roll: float = c.get("roll", 0.0)
-		if invert_roll:
-			prof_roll = -prof_roll
 		ci.pitch = c.get("pitch", 0.0)
-		ci.roll = prof_roll
+		if GameSession.invert_pitch:
+			ci.pitch = -ci.pitch
+		ci.roll = c.get("roll", 0.0)                 # 副翼 → 横滚
+		if invert_roll:
+			ci.roll = -ci.roll
+		ci.turn = 0.0
 		ci.yaw = c.get("yaw", 0.0)
-	# 油门：绝对模式优先（遥控器油门杆），否则增量式调节：↑↓ 以 0.5/s 增减
+	# 油门：绝对模式优先（遥控器油门杆），否则增量式调节：以 0.5/s 增减
 	var tv: Variant = AxisMap.throttle_value(binding["profile"], binding["raw"]) if binding != null else null
 	if tv != null:
 		_throttle = clampf(tv, 0.0, 1.0)
 	else:
 		_throttle = clampf(_throttle + Input.get_axis("throttle_down", "throttle_up") * 0.5 * dt, 0.0, 1.0)
-	# 加力输入(R3 / Space)——此前从未接线,导致永远飞不到太空
 	ci.afterburner = Input.is_action_pressed("afterburner")
+	ci.brake = Input.is_action_pressed("brake")
 	ci.throttle = _throttle
 	return ci
 

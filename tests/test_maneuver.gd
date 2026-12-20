@@ -1,88 +1,223 @@
-# res://tests/test_maneuver.gd
-## M3+ 手感调优 — 机动性冒烟：验证"突然拉起/急转弯"可用且不失速失控。
-## 相对断言（引用 Aero.PARAMS），不绑定魔法数字之外的手感尺度。
+# res://tests/test_manoeuvre.gd
+## M1 — 操纵:A/D 横滚(角速度指令、桶滚、松手回平、带杆保持坡度)、压坡度 + 拉杆转弯、倒飞是推杆、
+## 转向通道(AI / 鼠标用的协调转弯)、转向率随空速有峰值、拉杆推杆、低速还有舵效、阶跃输入是平滑的。
+## 方向契约在这里锁"action → 模型"这一半:pull 拉杆抬头、roll 右滚、turn 右转;
+## "键位 → action"那一半(S 拉杆、W 推杆、A/D 横滚)在 test_input_contract.gd。
 
 extends RefCounted
 
 const Harness = preload("res://tests/test_harness.gd")
 const FlightModel = preload("res://scripts/core/flight_model.gd")
 const ControlInputs = preload("res://scripts/core/control_inputs.gd")
-const Aero = preload("res://scripts/core/aero.gd")
-const P = Aero.PARAMS
-
 const DT := 1.0 / 60.0
 
 
-func _cruise_model() -> RefCounted:
+func _cruise(speed: float = 250.0, throttle: float = 1.0) -> Array:
 	var m = FlightModel.new()
-	m.state.position = Vector3(0, 1000, 0)
-	m.state.velocity = Vector3(0, 0, 260)
-	m.state.basis = Basis.IDENTITY
-	m.trim_elevator = 0.082   # 近似配平（与巡航平衡接近）
-	return m
-
-
-## ① 突然拉起：满拉杆应能拉出显著过载(高 G)，说明"急拉"有效
-func test_hard_pull_reaches_high_g() -> void:
-	var m = _cruise_model()
+	m.state.position = Vector3(0, 2000, 0)
+	m.state.velocity = Vector3(0, 0, speed)
 	var ci = ControlInputs.new()
-	ci.throttle = 0.5
-	ci.pitch = 1.0
-	var peak_g := 0.0
-	for i in 90:   # 1.5s
-		m.step(ci, DT)
-		var s: Dictionary = m.get_debug_snapshot()
-		peak_g = maxf(peak_g, float(s.load_factor))
-	Harness.assert_true(peak_g > 3.0, "突然拉起应拉出 >3G, got %.1f" % peak_g)
+	ci.throttle = throttle
+	return [m, ci]
 
 
-## ② 抗失速：满拉杆（即使迎角升到 30°+ 高值）也不触发失速
-## 锁死"提高失速迎角"之后——不再动不动就失速(用户：失速仰角提到60°)
-func test_hard_pull_no_early_stall() -> void:
-	var m = _cruise_model()
-	var ci = ControlInputs.new()
-	ci.throttle = 0.5
-	ci.pitch = 1.0
-	var any_stall := false
-	var max_alpha := 0.0
-	for i in 150:  # 2.5s
-		m.step(ci, DT)
-		var s: Dictionary = m.get_debug_snapshot()
-		if bool(s.stall):
-			any_stall = true
-		max_alpha = maxf(max_alpha, float(s.alpha_deg))
-	Harness.assert_true(max_alpha > 30.0, "满拉杆应能拉到高迎角 >30°, got %.1f" % max_alpha)
-	Harness.assert_true(not any_stall, "高速满拉杆不应触发失速(失速迎角已放宽至 %.0f°)" % rad_to_deg(float(P.stall_alpha)))
+func _run(rig: Array, seconds: float) -> void:
+	for i in int(round(seconds / DT)):
+		(rig[0] as RefCounted).step(rig[1], DT)
 
 
-## ③ 压坡急转：右滚+拉杆应快速滚转（机背 up 明显偏 +X）→ 急转弯基础
-func test_banked_turn_rolls_quickly() -> void:
-	var m = _cruise_model()
-	var ci = ControlInputs.new()
-	ci.throttle = 0.5
-	ci.roll = 1.0
-	ci.pitch = 1.0
-	var best_up_x := 0.0
-	for i in 90:   # 1.5s
-		m.step(ci, DT)
-		var up: Vector3 = m.state.basis * Vector3(0, 1, 0)
-		best_up_x = maxf(best_up_x, up.x)
-	Harness.assert_true(best_up_x > 0.5, "压坡后机体 up 应明显偏向 +X(有效滚转), got %.2f" % best_up_x)
+func _fwd(rig: Array) -> Vector3:
+	return ((rig[0] as RefCounted).state.basis as Basis) * Vector3(0.0, 0.0, 1.0)
 
 
-## ④ 可控性：即使持续高攻角(失速强度高)，升降舵仍应保有舵效（称重损失不该让飞机僵死）
-## 验证 stab_loss_at_stall 降低后不至于完全失控——用满拉杆后机身朝向仍持续变化表示有舵效
-func test_surfaces_remain_effective_near_stall() -> void:
-	var m = _cruise_model()
-	var ci = ControlInputs.new()
-	ci.throttle = 0.5
-	ci.pitch = 1.0
+func _up(rig: Array) -> Vector3:
+	return ((rig[0] as RefCounted).state.basis as Basis) * Vector3(0.0, 1.0, 0.0)
+
+
+## 满杆转弯,取 0.5s 之后的转向率峰值(°/s)
+func _peak_turn_rate(rig: Array, seconds: float) -> float:
+	(rig[1] as RefCounted).turn = 1.0
+	var peak := 0.0
+	for i in int(seconds / DT):
+		(rig[0] as RefCounted).step(rig[1], DT)
+		if i > 30:
+			peak = maxf(peak, rad_to_deg(float((rig[0] as RefCounted).turn_rate)))
+	return peak
+
+
+## ① 拉杆抬头:杆量 +0.5 一步之后绕机体 X 的角速度为负(抬头)
+func test_pull_raises_the_nose() -> void:
+	var rig := _cruise(150.0, 0.5)
+	(rig[1] as RefCounted).pitch = 0.5
+	(rig[0] as RefCounted).step(rig[1], DT)
+	var wx: float = ((rig[0] as RefCounted).state.angular_velocity as Vector3).x
+	Harness.assert_true(wx < 0.0, "拉杆 → 抬头(ωx < 0), got %.4f" % wx)
+
+
+## ② 转向通道(AI / 鼠标用;键盘 A/D 不走这条)是协调转弯:自动压到右坡度、航向右转、高度不掉
+func test_turn_stick_is_a_coordinated_level_turn() -> void:
+	var rig := _cruise()
+	(rig[1] as RefCounted).turn = 1.0
+	_run(rig, 2.0)
+	var m: RefCounted = rig[0]
+	Harness.assert_true(float(m.bank) > deg_to_rad(60.0), "D 按下 2s 压到右坡度(%.0f°)" % rad_to_deg(float(m.bank)))
+	Harness.assert_true(_up(rig).x > 0.1, "右坡度:机背朝右(up.x = %.2f)" % _up(rig).x)
+	Harness.assert_true(_fwd(rig).x > 0.3, "航向右转(fwd.x = %.2f)" % _fwd(rig).x)
+	var drift: float = ((m.state.position as Vector3).y - 2000.0)
+	Harness.assert_true(absf(drift) < 25.0, "协调转弯不掉高度(2s 漂 %.0fm)" % drift)
+	var rate: float = rad_to_deg(float(m.turn_rate))
+	Harness.assert_true(rate > 15.0, "250m/s 满杆转向率在 15°/s 以上(%.0f°/s)" % rate)
+
+
+## ③ 转向率随空速有峰值:理想速度附近最高,慢了升力不够、快了过载受限
+func test_turn_rate_peaks_near_ideal_speed() -> void:
+	var rate := []
+	for v in [120.0, 250.0, 420.0]:
+		rate.append(_peak_turn_rate(_cruise(v), 1.5))
+	Harness.assert_true(float(rate[1]) > 20.0, "理想速度附近转向率 > 20°/s(%.1f)" % float(rate[1]))
+	Harness.assert_true(float(rate[1]) > float(rate[0]) * 1.3, "比 120m/s 时快 30%% 以上(120: %.1f)" % float(rate[0]))
+	Harness.assert_true(float(rate[1]) > float(rate[2]) * 1.3, "比 420m/s 时快 30%% 以上(420: %.1f)" % float(rate[2]))
+
+
+## ④ 小杆量是小转弯:转向杆有指数曲线,不是一碰就满坡度
+func test_small_turn_input_is_a_small_turn() -> void:
+	var rig := _cruise()
+	(rig[1] as RefCounted).turn = 0.2
+	_run(rig, 2.0)
+	var bank: float = rad_to_deg(float((rig[0] as RefCounted).bank))
+	var full_rig := _cruise()
+	(full_rig[1] as RefCounted).turn = 1.0
+	_run(full_rig, 2.0)
+	var full: float = rad_to_deg(float((full_rig[0] as RefCounted).bank))
+	Harness.assert_true(bank > 5.0 and bank < 45.0, "20%% 杆量 → 坡度在 5°~45°(实际 %.0f°)" % bank)
+	Harness.assert_true(bank < full * 0.6, "20%% 杆量的坡度不到满杆的六成(%.0f° 对 %.0f°)" % [bank, full])
+
+
+## ⑤ 拉杆爬、推杆俯冲;机头领先航迹(迎角为正)
+func test_pull_climbs_push_dives() -> void:
+	var up_rig := _cruise()
+	(up_rig[1] as RefCounted).pitch = 1.0
+	_run(up_rig, 1.0)
+	Harness.assert_true(_fwd(up_rig).y > 0.2, "满拉杆 1s 机头朝上(fwd.y = %.2f)" % _fwd(up_rig).y)
+	var g: float = float((up_rig[0] as RefCounted).get_debug_snapshot().load_factor)
+	Harness.assert_true(g > 8.0, "满拉杆拉出 8G 以上(%.1fG)" % g)
+	var alpha: float = float((up_rig[0] as RefCounted).get_debug_snapshot().alpha_deg)
+	Harness.assert_true(alpha > 0.5, "机头领先航迹(迎角 %.1f°)" % alpha)
+	var down_rig := _cruise()
+	(down_rig[1] as RefCounted).pitch = -1.0
+	_run(down_rig, 1.0)
+	Harness.assert_true(_fwd(down_rig).y < -0.08, "满推杆 1s 机头朝下(fwd.y = %.2f)" % _fwd(down_rig).y)
+
+
+## ⑥ 压坡度 + 拉杆 = 转弯:向低翼方向转(机体系里生效),不是朝世界上方爬升
+func test_banked_pull_turns_toward_the_low_wing() -> void:
+	var rig := _cruise()
+	var m: RefCounted = rig[0]
+	(rig[1] as RefCounted).roll = 1.0
+	_run(rig, 0.35)                                               # 先手动滚到约 80° 右坡度
+	var b0: float = rad_to_deg(float(m.bank))
+	(rig[1] as RefCounted).roll = 0.0
+	(rig[1] as RefCounted).pitch = 1.0                            # 松开滚转、满拉杆
+	_run(rig, 0.5)
+	var f: Vector3 = _fwd(rig)
+	Harness.assert_true(b0 > 60.0, "前提:拉杆前已经在右坡度(%.0f°)" % b0)
+	Harness.assert_true(f.x > 0.1, "右滚拉杆向右转(fwd.x = %.2f)" % f.x)
+	Harness.assert_true(f.y < 0.3, "不是朝世界上方爬升(fwd.y = %.2f)" % f.y)
+
+
+## ⑦ A/D 横滚:机背转向右,松手后自己回平
+func test_manual_roll_right_and_level_off() -> void:
+	var rig := _cruise()
+	var m: RefCounted = rig[0]
+	(rig[1] as RefCounted).roll = 1.0
+	_run(rig, 0.3)
+	Harness.assert_true(_up(rig).x > 0.3, "E 按住 0.3s 右滚(up.x = %.2f)" % _up(rig).x)
+	var b0: float = absf(rad_to_deg(float(m.bank)))
+	(rig[1] as RefCounted).roll = 0.0
+	_run(rig, 6.0)
+	Harness.assert_true(b0 > 30.0 and absf(rad_to_deg(float(m.bank))) < 5.0,
+		"松手 6s 内回平(松手时 %.0f° → %.1f°)" % [b0, rad_to_deg(float(m.bank))])
+
+
+## ⑧ 低速还有舵效:机头一直在动、不发散;60m/s 报失速
+func test_low_speed_stays_controllable_and_reports_stall() -> void:
+	var rig := _cruise(120.0, 1.0)
+	(rig[1] as RefCounted).pitch = 1.0
 	var dirs: Array[Vector3] = []
 	for i in 90:
-		m.step(ci, DT)
-		dirs.append(m.state.basis * Vector3(0, 0, 1))
-	# 机头方向持续转动 → 舵面未因失速僵死
-	var rot_sum := 0.0
+		(rig[0] as RefCounted).step(rig[1], DT)
+		dirs.append(_fwd(rig))
+	var rot := 0.0
 	for i in range(1, dirs.size()):
-		rot_sum += dirs[i].angle_to(dirs[i - 1])
-	Harness.assert_true(rot_sum > 0.5, "失速边缘舵面应持续转动机头(仍可控), rot %.2f rad" % rot_sum)
+		rot += dirs[i].angle_to(dirs[i - 1])
+	Harness.assert_true(rot > 0.2, "120m/s 满拉杆机头持续转动(rot %.2f rad)" % rot)
+	var st = (rig[0] as RefCounted).state
+	Harness.assert_true((st.velocity as Vector3).is_finite() and (st.position as Vector3).is_finite(), "没有 NaN")
+	var slow := _cruise(60.0, 0.0)
+	_run(slow, 1.0)
+	Harness.assert_true(bool((slow[0] as RefCounted).stall), "60m/s 报失速")
+
+
+## ⑨ 阶跃输入不生硬:满杆第一步的坡度变化远小于一整档,机头角速度有上限
+func test_step_input_is_smoothed() -> void:
+	var rig := _cruise()
+	var m: RefCounted = rig[0]
+	(rig[1] as RefCounted).turn = 1.0
+	_run(rig, 0.1)
+	var b01: float = absf(rad_to_deg(float(m.bank)))
+	Harness.assert_true(b01 < 30.0, "D 按下 0.1s 坡度不到 30°(实际 %.1f°)—— 滚转率有上限,再加上控制器的按键斜坡" % b01)
+	(rig[1] as RefCounted).pitch = 1.0
+	(rig[1] as RefCounted).turn = 0.0
+	var worst := 0.0
+	for i in 60:
+		m.step(rig[1], DT)
+		worst = maxf(worst, ((m.state.angular_velocity as Vector3).length()))
+	Harness.assert_true(worst < 4.5, "机头角速度不超过上限(最大 %.1f rad/s)" % worst)
+
+
+## ⑩ 横滚是角速度指令:按住 D 2.6s 一直朝同一个方向滚(接近两圈,中途不反向)—— 桶滚。
+##    (按 2.6s 是为了能区分旧实现:旧实现按住 2.2s 以后目标坡度跑到飞机身后,会反向滚回来)
+func test_roll_held_keeps_rolling_the_same_way() -> void:
+	var rig := _cruise()
+	var m: RefCounted = rig[0]
+	(rig[1] as RefCounted).roll = 1.0
+	var prev: float = float(m.bank)
+	var total := 0.0
+	var worst := 0.0                       # 最"倒退"的单步(度)
+	for i in int(2.6 / DT):
+		m.step(rig[1], DT)
+		var d := rad_to_deg(wrapf(float(m.bank) - prev, -PI, PI))
+		total += d
+		worst = minf(worst, d)
+		prev = float(m.bank)
+	Harness.assert_true(total > 600.0, "按住 D 2.6s 累计滚转 %.0f°(应接近两圈)" % total)
+	Harness.assert_true(worst > -0.5, "中途不该反向(最倒退的一步 %.2f°)" % worst)
+
+
+## ⑪ 压坡度后带杆转弯:坡度保持住(不自动回平),航向一直在变
+func test_bank_is_held_while_pulling() -> void:
+	var rig := _cruise()
+	var m: RefCounted = rig[0]
+	(rig[1] as RefCounted).roll = 1.0
+	_run(rig, 0.3)
+	(rig[1] as RefCounted).roll = 0.0
+	(rig[1] as RefCounted).pitch = 1.0
+	var b0: float = rad_to_deg(float(m.bank))
+	_run(rig, 3.0)
+	var b1: float = rad_to_deg(float(m.bank))
+	Harness.assert_true(b0 > 50.0, "前提:已经压到右坡度(%.0f°)" % b0)
+	Harness.assert_true(absf(b1) > 45.0, "带杆转 3s 坡度还在(%.0f° → %.0f°),没有自动回平" % [b0, b1])
+	Harness.assert_true(_fwd(rig).x > 0.5, "航向大幅右转(fwd.x = %.2f)" % _fwd(rig).x)
+
+
+## ⑫ 倒飞(坡度过 90°)是推杆维持,不是朝机腹方向拉满过载
+func test_inverted_flight_pushes_instead_of_yanking() -> void:
+	var rig := _cruise()
+	var m: RefCounted = rig[0]
+	(rig[1] as RefCounted).roll = 1.0
+	_run(rig, 0.75)                                       # 约 186°:接近倒飞
+	(rig[1] as RefCounted).roll = 0.0
+	_run(rig, 0.3)
+	var load: float = float(m.get_debug_snapshot().load_factor)
+	Harness.assert_true(absf(rad_to_deg(float(m.bank))) > 120.0, "前提:还在倒飞一侧(%.0f°)" % rad_to_deg(float(m.bank)))
+	Harness.assert_true(load < -0.3 and load > -3.5, "倒飞时过载是负的(推杆),量级 1~3G(实际 %.2fG)" % load)

@@ -11,6 +11,11 @@
 ##   --fwd=x,y,z --up=x,y,z   配合 --pos:瞬移后的机头 / 机腹朝向(master 坐标;省略 = 不转、世界 Y 朝上)
 ##   --look=x,y,z    自由机位:站在玩家位置看这个 master 坐标(等价于算好 --cam=yaw,pitch)
 ##   --hold=名1,名2   从第 5 帧起一直按着这些 action(如 afterburner、throttle_up)
+##   --pframes=N      按物理帧计时(--hold 的起点和抓图时刻都数物理步):渲染帧率跟屏幕刷新率走,
+##                    120Hz 屏一秒 120 帧、重场景掉帧时一秒不到 60 帧,都不等于物理时间。
+##                    要看"按住 D 1.6s 后的坡度"这种瞬间必须用这个:N = 5 + 物理秒数 × 60
+##   --tl=动作@起-止,…  输入时间线(物理帧,配合 --pframes):如 --tl=roll_right@5-23,pitch_up@24-110
+##                    = 先按 0.3s 横滚压坡度,松开再一直拉杆。拍"先滚后拉"这种序列用
 ##   --probe          每 10 帧打一行 master 位置 / 速度 / 高度,结束时打印 ISS / 哈勃的位置
 ##   SHOT_PERF=1      关垂直同步、不限帧,审计行里报后 40 帧的平均帧耗时与 draw call / 三角形数(粗测,受机器负载影响)
 ##   其余 --space/--alt 原样交给游戏(GameSession 解析),截的就是玩家实际看到的画面。
@@ -41,6 +46,9 @@ var _far := 0.0
 var _near := 0.0
 var _noshadow := false
 var _back := 0.0
+var _pframes := false
+var _tl: Array = []                # [[动作名, 起始物理帧, 结束物理帧], ...]
+var _last_pf := -1
 
 
 func _init() -> void:
@@ -50,6 +58,9 @@ func _init() -> void:
 		if a.begins_with("--out="):
 			_out = a.get_slice("=", 1)
 		elif a.begins_with("--frames="):
+			_frames = maxi(int(a.get_slice("=", 1)), 4)
+		elif a.begins_with("--pframes="):
+			_pframes = true
 			_frames = maxi(int(a.get_slice("=", 1)), 4)
 		elif a.begins_with("--cam="):
 			var p := a.get_slice("=", 1).split(",")
@@ -95,10 +106,21 @@ func _init() -> void:
 				_up = Vector3(float(q[0]), float(q[1]), float(q[2]))
 		elif a.begins_with("--hold="):
 			_hold = a.get_slice("=", 1).split(",")
+		elif a.begins_with("--tl="):
+			for item in a.get_slice("=", 1).split(","):
+				var at: PackedStringArray = item.split("@")
+				var span: PackedStringArray = (at[1] if at.size() > 1 else "").split("-")
+				if at.size() == 2 and span.size() == 2:
+					_tl.append([at[0], int(span[0]), int(span[1])])
 
 
 func _process(_delta: float) -> bool:
 	_f += 1
+	if _pframes:
+		var pf := int(Engine.get_physics_frames())
+		if pf == _last_pf:
+			return false          # 还在同一个物理帧里:不推进脚本
+		_last_pf = pf
 	# 无人值守:每帧松开全部 action,屏蔽真实键鼠对画面的干扰
 	for a in InputMap.get_actions():
 		if Input.is_action_pressed(a):
@@ -106,6 +128,9 @@ func _process(_delta: float) -> bool:
 	for a in _hold:                         # --hold=afterburner,...:这几个 action 从第 5 帧起一直按着
 		if _f >= 5:
 			Input.action_press(a)
+	for e in _tl:                          # --tl=动作@起-止:这段时间里按着
+		if _f >= int(e[1]) and _f <= int(e[2]):
+			Input.action_press(String(e[0]))
 	if _f == 1:
 		# 窗口尺寸显式钉死(--resolution 偶发不生效时窗口会按屏幕原生分辨率全屏弹出)
 		var rs := OS.get_environment("SHOT_RES").split("x")
@@ -194,6 +219,13 @@ func _process(_delta: float) -> bool:
 	var snap: Dictionary = pl.get_snapshot() if pl != null and pl.has_method("get_snapshot") else {}
 	print("SHOT: saved %s  %dx%d  alt=%.1fkm speed=%.0fm/s" % [_out, img.get_width(), img.get_height(),
 			float(snap.get("altitude_m", 0.0)) / 1000.0, float(snap.get("speed_ms", 0.0))])
+	# 飞行状态随图打印:坡度 / 转向率 / 过载 / 迎角 / 加力余量 / 黑视红视(截图是哪一瞬间,数字说了算)
+	if snap.has("bank_deg"):
+		print("SHOT: flight bank=%+.0f° turn_rate=%+.1f°/s load=%+.1fG alpha=%+.1f° throttle=%.2f ab=%s ab_fuel=%.2f stall=%.2f blackout=%.2f redout=%.2f" % [
+				float(snap.bank_deg), float(snap.get("turn_rate_deg", 0.0)), float(snap.get("load_factor", 0.0)),
+				float(snap.get("alpha_deg", 0.0)), float(snap.get("throttle", 0.0)), str(snap.get("afterburner", false)),
+				float(snap.get("ab_fuel", 0.0)), float(snap.get("stall_intensity", 0.0)),
+				float(snap.get("blackout_intensity", 0.0)), float(snap.get("redout_intensity", 0.0))])
 	# 削顶指标(配 --hud=0 量,免得仪表的白字混进来):三个通道都 ≥250 的像素占比 + 亮部平均色。
 	# "淡蓝地球变成白块"在 720p 小图上肉眼不一定看得出,数字看得出:近地昼面被太阳光柱误当光源叠加时
 	# 整幅画面 21%(下半幅 48%),修后 4% 左右。亮部平均色偏蓝 = 地球还看得出是地球。

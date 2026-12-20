@@ -9,6 +9,9 @@ var selected_model := "f16"
 var invert_pitch := false
 var master_volume := 0.85
 var music_volume := 0.85
+## 鼠标操纵(可选,默认关 —— design.md §12 定的是键盘四轴):相对位移推一个弹簧回中的虚拟摇杆,飞行中捕获鼠标。
+## 先用启动参数 --mouse-steer 打开,菜单里的开关随 HUD 重做一起加
+var mouse_steer := false
 
 ## 出生预设(启动参数,一次性):bash tools/run_flight.sh --space [高度km | ring]
 ## → 首次进飞行场景直接刷在轨道上(默认 300km 近地轨道;ring = 同步轨道大圆环旁,正对 0 号枢纽站);
@@ -37,6 +40,8 @@ func _parse_spawn_args() -> void:
 				v = args[i + 1]
 			spawn_ring = v == "ring"
 			spawn_alt_km = 0.0 if spawn_ring else maxf(float(v), 0.0)
+		elif a == "--mouse-steer":
+			mouse_steer = true
 
 
 ## 回到主菜单时调用:出生预设只对启动后的第一次出击生效
