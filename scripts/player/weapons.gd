@@ -11,16 +11,19 @@ signal fired_missile(target: Node)
 signal flare_deployed
 
 const WeaponSystem = preload("res://scripts/core/weapon_system.gd")
+const MissileVisual = preload("res://scripts/fx/missile_visual.gd")
 
 const GUN_DAMAGE := 8.0
 const MISSILE_DAMAGE := 80.0
 const GUN_RANGE := 2600.0
 const GUN_SPREAD := 0.006
 const TRACER_LIFETIME := 0.08
+const KEEP_RATIO := 1.25            # 自动选目标的滞回:当前目标的分数不超过最佳候选的 1.25 倍就不换
 
 var ws = WeaponSystem.new()
 var _target_node: Node3D = null
 var _target_index := -1
+var _target_manual := false        # 玩家按 target_next 手动选的:保持到它死掉或离开视野
 var _shots: Array = []
 var _tracers: Array = []
 var _pool: VfxPool
@@ -52,21 +55,23 @@ func _enemies() -> Array:
 	return list
 
 
-## 锁定选择:先看雷达锥内目标(咬尾优先);target_next 手动循环切走
+## 目标选择。target_next 手动循环;否则自动挑"最值得打"的(距离 + 偏离机头角度),带滞回:
+## 当前目标活着、还在视野里、分数不超过最佳候选的 KEEP_RATIO 倍就保持,否则换人。
+## (以前选中的目标只要活着就永不更换:开局选中一架偏在旁边的靶机之后,正前方来了敌机也不换,
+##  锁定进度永远卡在零点几)
 func _pick_target(body: Node3D) -> void:
+	var list := _enemies()
 	if Input.is_action_just_pressed("target_next"):
-		var list := _enemies()
 		if not list.is_empty():
 			_target_index = (_target_index + 1) % list.size()
 			_target_node = list[_target_index]
+			_target_manual = true
 		return
-	if is_instance_valid(_target_node) and not _target_node.is_dead():
-		return
-	_target_node = null
-	_target_index = -1
-	var best_score := INF
 	var fwd: Vector3 = body.global_basis * Vector3(0, 0, 1)
-	for e in _enemies():
+	var best: Node3D = null
+	var best_score := INF
+	var cur_score := INF
+	for e in list:
 		var to: Vector3 = e.global_position - body.global_position
 		var ang: float = rad_to_deg(fwd.normalized().angle_to(to.normalized()))
 		if ang > 70.0:
@@ -74,8 +79,18 @@ func _pick_target(body: Node3D) -> void:
 		var score: float = to.length() + ang * 40.0
 		if score < best_score:
 			best_score = score
-			_target_node = e
-			_target_index = _enemies().find(e)
+			best = e
+		if e == _target_node:
+			cur_score = score
+	var cur_ok: bool = is_instance_valid(_target_node) and not _target_node.is_dead() and cur_score < INF
+	if _target_manual:
+		if cur_ok:
+			return
+		_target_manual = false
+	if cur_ok and cur_score <= best_score * KEEP_RATIO:
+		return
+	_target_node = best
+	_target_index = list.find(best)
 
 
 func _target_data() -> Dictionary:
@@ -91,8 +106,11 @@ func _handle_input(body: Node3D, fwd: Vector3) -> void:
 	if Input.is_action_just_pressed("missile"):
 		_fire_missile(body, fwd)
 	if Input.is_action_just_pressed("flare"):
-		ws.deploy_flare()
-		flare_deployed.emit()
+		if ws.deploy_flare():
+			# 诱饵弹真的有用:通知敌机导弹节点,把逼近中的导弹骗到身后的诱饵点上
+			get_tree().call_group("enemy_missiles", "deploy_decoy", body.global_position, body.linear_velocity)
+			flare_deployed.emit()
+			# (以前不看返回值:冷却中、没弹了也照样放特效、发信号)
 
 
 func _fire_guns(body: Node3D, fwd: Vector3) -> void:
@@ -149,38 +167,9 @@ func _fire_missile(body: Node3D, fwd: Vector3) -> void:
 		return
 	get_tree().call_group("engine_sfx", "missile_launch")
 	var m = ws.missiles.pop_back()
-	var visual := Node3D.new()
-	var mscn: PackedScene = load(AircraftCatalog.get_cfg("missile")["path"])
-	if mscn != null:
-		var mchild: Node3D = mscn.instantiate()
-		visual.add_child(mchild)
-		ModelFit.fit_cached(mchild, float(AircraftCatalog.get_cfg("missile")["len"]),
-				str(AircraftCatalog.get_cfg("missile")["path"]) + "2.4")
+	var visual := MissileVisual.build()
 	add_child(visual)
-	visual.global_position = m.position
-	# 导弹尾烟(GPUParticles):白灰小烟柱
-	var trail := GPUParticles3D.new()
-	var pm := ParticleProcessMaterial.new()
-	pm.direction = Vector3(0, 0, -1)
-	pm.spread = 6.0
-	pm.initial_velocity_min = 1.5
-	pm.initial_velocity_max = 3.5
-	pm.gravity = Vector3(0, 1.2, 0)
-	pm.scale_min = 0.35
-	pm.scale_max = 0.9
-	trail.process_material = pm
-	var pmat := StandardMaterial3D.new()
-	pmat.albedo_color = Color(0.75, 0.76, 0.8, 0.55)
-	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	trail.draw_pass_1 = SphereMesh.new()
-	(trail.draw_pass_1 as SphereMesh).radius = 0.32
-	(trail.draw_pass_1 as SphereMesh).height = 0.64
-	trail.material_override = pmat
-	trail.amount = 70
-	trail.lifetime = 1.1
-	trail.local_coords = false
-	visual.add_child(trail)
+	MissileVisual.aim(visual, m.position, m.velocity)
 	_shots.append({"state": m, "target": _target_node, "visual": visual})
 	_target_node.set("missile_incoming", true)
 	fired_missile.emit(_target_node)
@@ -215,7 +204,7 @@ func _update_shots(delta: float) -> void:
 		else:
 			done = true
 		if rec.visual is Node3D and is_instance_valid(rec.visual):
-			(rec.visual as Node3D).global_position = m.position
+			MissileVisual.aim(rec.visual as Node3D, m.position, m.velocity)
 			if done:
 				(rec.visual as Node3D).queue_free()
 		if not done:

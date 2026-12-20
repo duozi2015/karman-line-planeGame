@@ -14,6 +14,8 @@
 ##   --pframes=N      按物理帧计时(--hold 的起点和抓图时刻都数物理步):渲染帧率跟屏幕刷新率走,
 ##                    120Hz 屏一秒 120 帧、重场景掉帧时一秒不到 60 帧,都不等于物理时间。
 ##                    要看"按住 D 1.6s 后的坡度"这种瞬间必须用这个:N = 5 + 物理秒数 × 60
+##   --foe=front|tail[:距离m]  第 4 帧在玩家前方(front,迎头飞来)/ 后方(tail,咬尾追来)摆一架真实敌机。
+##                    位置和朝向写进它的飞行模型状态。用来拍 我方锁定 / 被锁定 / 导弹来袭 / 诱饵弹脱靶
 ##   --tl=动作@起-止,…  输入时间线(物理帧,配合 --pframes):如 --tl=roll_right@5-23,pitch_up@24-110
 ##                    = 先按 0.3s 横滚压坡度,松开再一直拉杆。拍"先滚后拉"这种序列用
 ##   --boom=距离,帧[,big]  在第"帧"个物理帧,于机头前方"距离"米处(节点坐标)炸一个爆炸(看特效用:
@@ -51,6 +53,8 @@ var _back := 0.0
 var _pframes := false
 var _tl: Array = []                # [[动作名, 起始物理帧, 结束物理帧], ...]
 var _boom := Vector3(INF, INF, INF)  # x=距离 y=物理帧 z=1 表示大爆炸
+var _foe := ""
+var _foe_dist := 1200.0
 var _last_pf := -1
 
 
@@ -109,6 +113,11 @@ func _init() -> void:
 				_up = Vector3(float(q[0]), float(q[1]), float(q[2]))
 		elif a.begins_with("--hold="):
 			_hold = a.get_slice("=", 1).split(",")
+		elif a.begins_with("--foe="):
+			var q := a.get_slice("=", 1).split(":")
+			_foe = q[0]
+			if q.size() > 1:
+				_foe_dist = float(q[1])
 		elif a.begins_with("--boom="):
 			var q := a.get_slice("=", 1).split(",")
 			if q.size() >= 2:
@@ -179,6 +188,8 @@ func _process(_delta: float) -> bool:
 			var fy: Vector3 = (_up - fz * _up.dot(fz)).normalized()
 			tbasis = Basis(fy.cross(fz).normalized(), fy, fz)
 		(_world.get_node_or_null("Player")).teleport(_pos, _vel, tbasis)
+	if _f == 4 and _foe != "":
+		_spawn_foe()
 	if _f == int(_boom.y) and _boom.x != INF:
 		var tb := _world.get_node_or_null("Player") as Node3D
 		var at: Vector3 = tb.global_position + tb.global_transform.basis.z * _boom.x
@@ -234,6 +245,27 @@ func _process(_delta: float) -> bool:
 	print("SHOT: saved %s  %dx%d  alt=%.1fkm speed=%.0fm/s" % [_out, img.get_width(), img.get_height(),
 			float(snap.get("altitude_m", 0.0)) / 1000.0, float(snap.get("speed_ms", 0.0))])
 	# 飞行状态随图打印:坡度 / 转向率 / 过载 / 迎角 / 加力余量 / 黑视红视(截图是哪一瞬间,数字说了算)
+	# 圆环状态随图打印(状态是真实发生的:锁定目标、进度、谁在锁定我、来袭导弹数)
+	var hud_n: Node = _world.get_node_or_null("HUD")
+	if hud_n != null and hud_n.has_method("reticle_state"):
+		var wpn: Node = _world.get_node_or_null("Player/Weapons")
+		var st: Dictionary = wpn.get_state() if wpn != null else {}
+		var tdesc := "无"
+		var tg = st.get("target") if wpn != null else null
+		if tg is Node3D and is_instance_valid(tg):
+			var to: Vector3 = (tg as Node3D).global_position - pl.global_position
+			tdesc = "%s 距离 %.0fm 偏离机头 %.0f°" % [str((tg as Node3D).name), to.length(),
+					rad_to_deg(pl.global_basis.z.normalized().angle_to(to.normalized()))]
+		var lockers := 0
+		for e in get_nodes_in_group("enemies"):
+			if is_instance_valid(e) and e.get("lock") != null and float(e.get("lock").progress) > 0.0:
+				lockers += 1
+		var bat: Node = get_first_node_in_group("enemy_missiles")
+		var inbound: int = int(bat.call("inbound_count")) if bat != null else 0
+		var since_miss: float = float(bat.call("time_since_miss")) if bat != null else -1.0
+		print("SHOT: reticle_state=%d (0 蓝默认 · 1 橙锁定中 · 2 红已锁定 · 3 红闪被锁定 · 4 绿脱靶) | 我方锁定: %s, 进度 %.2f, 阶段 %d | 敌机在锁定我 %d 架, 来袭导弹 %d 枚, 脱靶距今 %.1fs"
+				% [int(hud_n.call("reticle_state")), tdesc, float(st.get("lock_progress", 0.0)), int(st.get("lock_phase", 0)),
+				lockers, inbound, since_miss])
 	if snap.has("bank_deg"):
 		print("SHOT: flight bank=%+.0f° turn_rate=%+.1f°/s load=%+.1fG alpha=%+.1f° throttle=%.2f ab=%s ab_fuel=%.2f stall=%.2f blackout=%.2f redout=%.2f" % [
 				float(snap.bank_deg), float(snap.get("turn_rate_deg", 0.0)), float(snap.get("load_factor", 0.0)),
@@ -308,6 +340,25 @@ func _process(_delta: float) -> bool:
 			(str(-cam.global_basis.z) if cam != null else null), (is_instance_valid(_free_cam) and _free_cam.current)])
 	quit(0)
 	return true
+
+
+## 在玩家前方(迎头飞来)/ 后方(咬尾追来)摆一架真实敌机。位置和朝向必须写进它的飞行模型状态:
+## 只设节点位置会被它自己的 _integrate_forces 覆盖掉(敌机出生位置"不生效"的老毛病)
+func _spawn_foe() -> void:
+	var pl := _world.get_node("Player") as Node3D
+	var scn: PackedScene = load("res://scenes/enemy.tscn")
+	var e: RigidBody3D = scn.instantiate()
+	root.add_child(e)
+	var b: Basis = pl.global_basis
+	if _foe == "front":
+		e.model.state.position = pl.global_position + b.z * _foe_dist
+		e.model.state.velocity = -b.z * 220.0
+		e.model.state.basis = Basis.looking_at(b.z, Vector3.UP)       # 机头(+Z)朝着玩家
+	else:
+		e.model.state.position = pl.global_position - b.z * _foe_dist
+		e.model.state.velocity = b.z * 220.0
+		e.model.state.basis = Basis.looking_at(-b.z, Vector3.UP)      # 机头(+Z)朝着玩家
+	print("SHOT: foe %s at %.0fm (tick %d)" % [_foe, _foe_dist, _f])
 
 
 ## 自由机位:站在玩家旁边朝 yaw/pitch 看(验星球/星场/地平线用)

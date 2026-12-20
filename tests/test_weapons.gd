@@ -101,3 +101,20 @@ func test_flare_chaff_cooldown_and_caps() -> void:
 	var ch0: int = ws.chaff_count
 	Harness.assert_true(ws.deploy_chaff(), "投放铝箔")
 	Harness.assert_eq(ws.chaff_count, ch0 - 1, "铝箔-1")
+
+
+## 目标偏离机头较远(38°)时不该积累锁定:以前只要有一点点质量就龟速积累,
+## 一架偏在旁边的靶机会让 HUD 的"锁定中"常亮
+func test_lock_does_not_build_on_wide_angle_target() -> void:
+	var ws = WeaponSystem.new()
+	var off := Vector3(sin(deg_to_rad(38.0)), 0, cos(deg_to_rad(38.0))) * 1500.0
+	var t := _target(off)
+	_advance(ws, 100, 0.05, Vector3.ZERO, Vector3(0, 0, 1), t)
+	Harness.assert_true(float(ws.lock_progress) == 0.0, "偏离机头 38° 的目标:锁定进度保持 0(实际 %.2f)" % float(ws.lock_progress))
+	var near := Vector3(sin(deg_to_rad(12.0)), 0, cos(deg_to_rad(12.0))) * 1500.0
+	var steps := 0
+	while not ws.is_locked() and steps < 60:
+		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), _target(near))
+		steps += 1
+	Harness.assert_true(ws.is_locked(), "偏离机头 12° 的目标:照常建立锁定")
+

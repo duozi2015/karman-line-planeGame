@@ -19,6 +19,7 @@ const LOCK_FOV_DEG := 45.0    # 锁定视野半角
 const LOCK_RANGE := 7000.0    # 最大锁定距离 m
 const LOCK_TIME := 0.9        # 建立锁定所需时间 s
 const LOCK_DROP := 0.35       # 保持锁定所需的最低质量
+const LOCK_MIN_Q := 0.30      # 建立锁定所需的最低质量:低于它不积累、衰减(约等于目标偏离机头 30° 以外,或太远)
 const MISSILE_MAX := 4
 const CM_COOLDOWN := 1.5      # 干扰弹共用冷却 s
 
@@ -56,8 +57,9 @@ func update(delta: float, launcher_pos: Vector3, launcher_fwd: Vector3, target: 
 
 
 func _update_lock(delta: float, pos: Vector3, fwd: Vector3, target: Dictionary) -> void:
-	var t_pos: Vector3 = target.position
-	var alive: bool = target.alive
+	# 空字典 = 没有目标(单测里就这么传):当成不活的目标,别让整个 update() 在这里中断
+	var t_pos: Vector3 = target.get("position", pos)
+	var alive: bool = target.get("alive", false)
 	var to_t: Vector3 = t_pos - pos
 	var dist := to_t.length()
 	var q := 0.0
@@ -71,7 +73,10 @@ func _update_lock(delta: float, pos: Vector3, fwd: Vector3, target: Dictionary) 
 		if lock_progress <= 0.0:
 			lock_phase = LockPhase.NONE
 	else:
-		lock_progress = clampf(lock_progress + (q - 0.15) * delta / LOCK_TIME, 0.0, 1.0)
+		# 目标太偏 / 太远(质量不足)时 progress 衰减。以前只要 q > 0.15 就龟速积累:
+		# 一架偏在机头旁边 35° 的靶机会让锁定进度永远是 0.0x —— HUD 的"锁定中"状态因此常亮
+		var rate: float = (q - 0.15) if q >= LOCK_MIN_Q else -0.6
+		lock_progress = clampf(lock_progress + rate * delta / LOCK_TIME, 0.0, 1.0)
 		if lock_progress >= 1.0:
 			lock_phase = LockPhase.LOCKED
 

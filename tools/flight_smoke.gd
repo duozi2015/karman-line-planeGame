@@ -28,6 +28,15 @@ var _boom_audio_seen := false
 var _loaded := false
 
 
+## 把会打玩家的东西全部清场:敌机(现在真的会咬尾发射导弹)、靶机、波次、已经在飞的敌机导弹,并回满血。
+## 俯冲的这几秒里要是被导弹打下来,死因就不是 terrain 了(2026-12-20 威胁链路修通之后出的)。
+func _clear_threats() -> void:
+	for g in ["wave_director", "enemies", "enemy_missiles"]:
+		for n in get_nodes_in_group(g):
+			n.free()
+	_player.damage.heal(999.0)
+
+
 func _process(_delta: float) -> bool:
 	if not _loaded:
 		_loaded = true
@@ -140,6 +149,7 @@ func _process(_delta: float) -> bool:
 				quit(1)
 				return true
 			Input.action_release("afterburner")
+			_clear_threats()                     # 第二段只测"撞地 → 爆炸 → 重生"
 			Input.action_press("pitch_down")     # —— 第二段:推杆俯冲到撞地
 			Input.action_press("throttle_down")
 		return false

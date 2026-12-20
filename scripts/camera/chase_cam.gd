@@ -40,6 +40,21 @@ func _ready() -> void:
 		look_at(_look_point(_target), Vector3.UP)
 
 
+## 单位向量的球面插值(显式公式,退化情况有保护)。不用 Vector3.slerp:Godot 4.7.1 无头跑威胁冒烟时,
+## 它会在内部每帧报一条 "The axis … must be normalized"(返回值却是对的;单独调用复现不出来,触发条件没定位到),
+## 错误日志被刷满后真错误就看不见了。a 不是单位向量(上一步退化后留下的零向量)时直接取 b。
+static func _slerp_unit(a: Vector3, b: Vector3, w: float) -> Vector3:
+	if a.length_squared() < 0.25:
+		return b
+	var ang := acos(clampf(a.dot(b), -1.0, 1.0))
+	if ang > PI - 0.001:
+		return b                     # 方向相反:没有唯一的旋转平面,直接切过去
+	if ang < 0.001:
+		return a.lerp(b, w).normalized()
+	var s := sin(ang)
+	return (a * sin((1.0 - w) * ang) + b * sin(w * ang)) / s
+
+
 func _want_pos(t: Node3D, g_down: float) -> Vector3:
 	return t.global_position - t.global_transform.basis.z * distance \
 			+ t.global_transform.basis.y * (height - g_down)
@@ -108,11 +123,12 @@ func _process(delta: float) -> void:
 	var want_up := Vector3.UP - fwd * fwd.dot(Vector3.UP)
 	var wl := want_up.length()
 	if wl > 0.2:
-		_up_hint = _up_hint.slerp(want_up / wl, clampf((wl - 0.2) * 2.5, 0.0, 1.0) * (1.0 - exp(-delta * 6.0)))
+		_up_hint = _slerp_unit(_up_hint, want_up / wl, clampf((wl - 0.2) * 2.5, 0.0, 1.0) * (1.0 - exp(-delta * 6.0)))
 	_up_hint = _up_hint - fwd * _up_hint.dot(fwd)
 	if _up_hint.length_squared() > 1e-6:
 		_up_hint = _up_hint.normalized()
-	look_at(look, _up_hint)
+	if not global_position.is_equal_approx(look):    # 相机和瞄准点重合的那一帧(出生 / 传送)look_at 只会报错
+		look_at(look, _up_hint)
 	# 事件震动做成镜头转动:位置平移在 50m 跟随距离上只有零点几像素,接通了也看不出
 	if _kick > 0.01:
 		var kt := Time.get_ticks_msec() / 1000.0

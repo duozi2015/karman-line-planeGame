@@ -9,6 +9,7 @@ extends Node
 const SR := 22050
 const NOISE_SEC := 2.0
 const OrbitS = preload("res://scripts/core/orbit.gd")
+const Threat = preload("res://scripts/combat/threat.gd")
 
 var _rumble: AudioStreamPlayer
 var _afb: AudioStreamPlayer
@@ -76,7 +77,7 @@ func _ready() -> void:
 	_rumble = _mk_player(_brown_noise_wav(), -30.0)
 	_afb = _mk_player(_brown_noise_wav(), -60.0)
 	_afb.pitch_scale = 1.7
-	_alarm = _mk_player(_blip_wav(880.0, 0.09), -60.0)
+	_alarm = _mk_player(_blip_wav(880.0, 0.09), -12.0)     # 被锁定 / 导弹来袭的告警蜂鸣(建在 -60dB 上就永远听不见)
 	_gun = _mk_player(_gun_wav(), -60.0)
 	_msl = _mk_player(_blip_wav(220.0, 0.35), -60.0)
 	# 深空 shimmer(earth-migration audio.js 蒸馏:880/1318/1760/2637Hz 正弦簇)
@@ -193,11 +194,8 @@ func _process(_delta: float) -> void:
 	var body := get_parent()
 	if body == null or not body.has_method("get_snapshot"):
 		return
-	var missile_warn := false
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if is_instance_valid(e) and e.get("missile_incoming"):
-			missile_warn = true
-			break
+	# 被锁定(敌机在锁定我 / 敌机导弹在追我)才响。以前查的是敌机的 missile_incoming,方向反了
+	var missile_warn: bool = Threat.alarm(get_tree())
 	var snap: Dictionary = body.get_snapshot()
 	update_from_snapshot(snap, missile_warn)
 	# 太空混合:大气稀薄 → 引擎声收敛为舱内嗡鸣 + 深空微光上浮

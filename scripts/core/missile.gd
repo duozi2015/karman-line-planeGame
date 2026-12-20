@@ -27,9 +27,9 @@ func launch(from: Vector3, dir: Vector3) -> void:
 
 func update(delta: float, target: Dictionary) -> void:
 	_age += delta
-	var t_pos: Vector3 = target.position
-	var t_vel: Vector3 = target.velocity
-	var alive: bool = target.alive
+	var t_pos: Vector3 = target.get("position", position)      # 空字典 = 没有目标:直飞到燃料耗尽
+	var t_vel: Vector3 = target.get("velocity", Vector3.ZERO)
+	var alive: bool = target.get("alive", false)
 
 	# —— 转向：向目标当前位置引导（纯追击，转弯受 TURN_RATE 限制） ——
 	var to_target: Vector3 = t_pos - position

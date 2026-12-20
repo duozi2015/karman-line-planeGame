@@ -84,16 +84,19 @@ func _lead_point(to_target: Vector3, ctx: Dictionary) -> Vector3:
 	return to_target
 
 
-## 自动驾驶仪：把世界系期望方向转成机体控制量
+## 自动驾驶仪：把世界系期望方向转成机体控制量。
+## 按 M1 飞行模型的语义：turn = 自动压坡度的协调转弯(专门留给 AI / 鼠标操纵)，roll = 横滚角速度指令。
+## 以前写的是 roll = -local.x —— 那是旧模型的"压坡度"，在新模型里等于"只要目标在侧方就一直滚"，
+## 敌机发射一次导弹之后就再也对不准玩家(M1 换模型时带出来的回归，靠威胁冒烟 D 段查出来的)
 func _autopilot(self_basis: Basis, desired_dir: Vector3) -> RefCounted:
 	var ci = ControlInputs.new()
 	var local := self_basis.inverse() * desired_dir.normalized()
 	if local.z < 0.0:
-		# 目标/期望在正后方：pitch/yaw 表达不了"掉头"，拉杆爬升调头
+		# 目标/期望在正后方：带着坡度拉杆掉头
 		ci.pitch = 1.0
-		ci.roll = 0.0
+		ci.turn = 1.0 if local.x >= 0.0 else -1.0
 		return ci
 	ci.pitch = clampf(local.y, -1.0, 1.0)
-	ci.yaw = clampf(local.x, -1.0, 1.0)
-	ci.roll = clampf(-local.x, -1.0, 1.0)  # 压坡度帮助转向
+	ci.turn = clampf(local.x, -1.0, 1.0)          # 压坡度转向
+	ci.yaw = clampf(local.x * 0.35, -1.0, 1.0)    # 方向舵只做小幅修正
 	return ci

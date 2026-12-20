@@ -1,7 +1,8 @@
 # res://scripts/hud/hud.gd
 ## T10 玻璃 HUD v1(design.md §7 画风):冰蓝=状态 · 琥珀=警告 · 红=威胁。
 ##   左下:IAS 大数字 + 油门条 + 加力标签 | 右下:ALT/HDG/G + 雷达小图
-##   左上:评分与余弹 | 顶部中央:STALL/MISSILE 告警 | 中央:准星/目标框/锁定环
+##   左上:评分与余弹 | 顶部中央:STALL/LOCK/MISSILE 告警 | 中央:大空心圆(状态色,见 reticle_logic.gd)/目标框
+##   "被锁定 / 导弹来袭"只从 combat/threat.gd 读(以前读的是敌机的 missile_incoming,方向反了)
 ##   底部:无线电文本行
 ## 性能纪律:文本 diff 后才写(≤10Hz),动画只用 transform;绘制层每帧 queue_redraw。
 
@@ -11,6 +12,10 @@ const ScoreScript = preload("res://scripts/core/score.gd")
 const ADIScript = preload("res://scripts/core/adi.gd")
 const OrbitS = preload("res://scripts/core/orbit.gd")
 const FlareVisualScript = preload("res://scripts/fx/flare_visual.gd")
+const Threat = preload("res://scripts/combat/threat.gd")
+const ReticleLogic = preload("res://scripts/hud/reticle_logic.gd")
+
+const RETICLE_R := 64.0           # 中央圆环半径(720p 基准,直径 128;按分辨率等比缩放)
 
 const ICE := Color(0.624, 0.847, 1.0)          # #9fd8ff
 const ICE_DIM := Color(0.624, 0.847, 1.0, 0.6)
@@ -56,6 +61,8 @@ var _cache := {}
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS   # 暂停时仍能显示与解除
+	add_to_group("hud")                        # 无线电播报、结算广播都是 call_group("hud", …):
+	                                          # 以前没进分组,"FOX 2""SPLASH ONE" 这些从来没上过屏
 	_player = get_node_or_null(player_path) as Node3D
 	_weapons = get_node_or_null(weapons_path) as Node
 	if _weapons != null and _weapons.has_signal("target_hit"):
@@ -280,12 +287,28 @@ func _draw_reticle() -> void:
 	if _reticle == null:
 		return
 	var c := _reticle.size / 2.0
-	# 准星:冰蓝四段括号
-	var col := Color.WHITE if _hit_t > 0.0 else ICE
+	# 中央大空心圆:默认蓝 · 锁定中橙(弧长 = 锁定进度) · 锁定后红 · 被锁定红闪 · 导弹脱靶绿 2 秒
+	var ui := minf(_reticle.size.x, _reticle.size.y) / 720.0        # 以 720p 为基准等比缩放
+	var state := _reticle_state()
+	var col := ReticleLogic.color_of(state, Time.get_ticks_msec() / 1000.0)
+	if state == ReticleLogic.State.MISS:
+		col.a *= ReticleLogic.miss_alpha(_since_miss())
+	var r := RETICLE_R * ui
+	var w := 3.5 * ui
+	if state == ReticleLogic.State.FLASH:
+		w *= 1.25                          # 被锁定时加粗
 	if _hit_t > 0.0:
-		col = RED if _hit_big else Color(1.0, 0.9, 0.5)
-	_reticle.draw_arc(c, 10.0, 0, TAU, 24, col, 1.4)
-	_reticle.draw_arc(c, 22.0, 0, TAU, 32, Color(col.r, col.g, col.b, 0.35), 1.0)
+		# 命中 / 击杀反馈:圆环闪白(击杀更粗)。红色只留给锁定和威胁
+		col = Color.WHITE
+		if _hit_big:
+			w *= 1.8
+	_reticle.draw_arc(c, r, 0.0, TAU, 96, Color(col.r, col.g, col.b, col.a * 0.28), w)
+	if state == ReticleLogic.State.LOCKING:
+		# 从正上方顺时针扫过 progress 那么长的一段
+		var sweep: float = TAU * clampf(_own_lock_progress(), 0.0, 1.0)
+		_reticle.draw_arc(c, r, -PI / 2.0, -PI / 2.0 + sweep, 96, col, w + 1.5 * ui)
+	else:
+		_reticle.draw_arc(c, r, 0.0, TAU, 96, col, w)
 	# 目标框 + 锁定环
 	if _weapons == null:
 		return
@@ -311,6 +334,29 @@ func _draw_reticle() -> void:
 	# 距离标签
 	_reticle.draw_string(F_MONO, sp + Vector2(box * 0.6, 0), "%d m" % int(d),
 			HORIZONTAL_ALIGNMENT_LEFT, 80, 11, ICE_DIM)
+
+
+func _own_lock_progress() -> float:
+	if _weapons == null:
+		return 0.0
+	return float(_weapons.get_state().get("lock_progress", 0.0))
+
+
+func _since_miss() -> float:
+	return Threat.since_miss(get_tree())
+
+
+func _reticle_state() -> int:
+	var can_fire := false
+	if _weapons != null:
+		can_fire = int(_weapons.get_state().get("lock_phase", 0)) == 2      # WeaponSystem.LockPhase.LOCKED
+	return ReticleLogic.decide(_own_lock_progress(), can_fire, Threat.inbound_count(get_tree()),
+			Threat.being_locked(get_tree()), _since_miss())
+
+
+## 当前圆环状态(ReticleLogic.State):冒烟 / 截图工具读
+func reticle_state() -> int:
+	return _reticle_state()
 
 
 func _draw_radar() -> void:
@@ -393,17 +439,17 @@ func _process(delta: float) -> void:
 	if absf(_thr_bar.size.x - bw) > 0.6:
 		_thr_bar.size = Vector2(bw, 6)
 	_set_text(_afb_tag, "SPRINT" if snap.get("sprint", false) else ("AFB" if snap.get("afterburner", false) else ""))
-	# 告警优先级:MISSILE > STALL
-	var missile_warn := false
-	for e in get_tree().get_nodes_in_group("enemies"):
-		if is_instance_valid(e) and e.get("missile_incoming"):
-			missile_warn = true
-			break
+	# 告警优先级:MISSILE(导弹在追我) > LOCK(有敌机在锁定我) > STALL
+	# 以前查的是敌机的 missile_incoming —— 那是"我的导弹在追敌机":自己一发射,座舱里就亮"MISSILE"
+	var inbound := Threat.inbound_count(get_tree())
 	if get_tree().paused:
 		_set_text(_warn_lb, "PAUSED")
 		_warn_lb.add_theme_color_override("font_color", ICE)
-	elif missile_warn:
+	elif inbound > 0:
 		_set_text(_warn_lb, "MISSILE")
+		_warn_lb.add_theme_color_override("font_color", RED)
+	elif Threat.alarm(get_tree()):
+		_set_text(_warn_lb, "LOCK")
 		_warn_lb.add_theme_color_override("font_color", RED)
 	elif snap.get("stall", false):
 		_set_text(_warn_lb, "STALL")
