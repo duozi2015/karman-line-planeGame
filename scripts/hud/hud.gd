@@ -11,6 +11,7 @@ extends CanvasLayer
 const ScoreScript = preload("res://scripts/core/score.gd")
 const ADIScript = preload("res://scripts/core/adi.gd")
 const RadarLogic = preload("res://scripts/hud/radar_logic.gd")
+const BodyKin = preload("res://scripts/combat/body_kin.gd")
 const OrbitS = preload("res://scripts/core/orbit.gd")
 const FlareVisualScript = preload("res://scripts/fx/flare_visual.gd")
 const Threat = preload("res://scripts/combat/threat.gd")
@@ -58,6 +59,8 @@ var _hit_big := false
 var _radio_t := 0.0
 var _text_t := 0.0
 var _cache := {}
+var _q_held_at_pause := false     # 暂停那一刻 Q 已经被按着(它是偏航键):这一次按住不算"退回主菜单"
+var _space_hinted := false
 
 
 func _ready() -> void:
@@ -318,13 +321,22 @@ func _draw_reticle() -> void:
 	if tgt == null or cam == null:
 		return
 	var tp := tgt.global_position
-	if cam.is_position_behind(tp):
-		return
-	var sp := cam.unproject_position(tp)
 	var d := _player.global_position.distance_to(tp) if _player != null else 0.0
 	var box := clampf(2600.0 / maxf(d, 1.0), 14.0, 64.0)
 	var locked: bool = _weapons.get_state().get("lock_progress", 0.0) >= 1.0
 	var bcol := AMBER if not locked else RED
+	var dist_txt: String = ("%d m" % int(d)) if d < 10000.0 else ("%.1f km" % (d / 1000.0))
+	# 接近速度:相对速度沿视线的分量(正 = 在接近)。太空里敌我都是几 km/s 的轨道速度,只有相对速度有意义
+	var vc := 0.0
+	if _player != null:
+		var to_t: Vector3 = tp - _player.global_position
+		if to_t.length_squared() > 1.0:
+			vc = (BodyKin.velocity_of(tgt) - BodyKin.velocity_of(_player)).dot(to_t.normalized())
+	var sp := cam.unproject_position(tp)
+	var vs: Vector2 = _reticle.size
+	if cam.is_position_behind(tp) or sp.x < 0.0 or sp.y < 0.0 or sp.x > vs.x or sp.y > vs.y:
+		_draw_target_arrow(tp, bcol, dist_txt, ui)      # 目标在画面外 / 身后:贴边箭头(以前直接不画)
+		return
 	_reticle.draw_rect(Rect2(sp - Vector2(box, box) / 2.0, Vector2(box, box)), bcol, false, 1.4)
 	# 角括号
 	var corners := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
@@ -332,9 +344,36 @@ func _draw_reticle() -> void:
 		var dir: Vector2 = Vector2(corners[k].x, corners[k].y).normalized()
 		var corner := sp + dir * box * 0.5
 		_reticle.draw_line(corner, corner - dir * box * 0.3, bcol, 1.6)
-	# 距离标签
-	_reticle.draw_string(F_MONO, sp + Vector2(box * 0.6, 0), "%d m" % int(d),
-			HORIZONTAL_ALIGNMENT_LEFT, 80, 11, ICE_DIM)
+	# 距离 + 接近速度
+	_reticle.draw_string(F_MONO, sp + Vector2(box * 0.6, 0), dist_txt,
+			HORIZONTAL_ALIGNMENT_LEFT, 110, 11, ICE_DIM)
+	_reticle.draw_string(F_MONO, sp + Vector2(box * 0.6, 13), "VC %+d" % int(vc),
+			HORIZONTAL_ALIGNMENT_LEFT, 110, 11, ICE_DIM)
+
+
+## 目标在画面外(或在身后):贴着屏幕边画一个箭头指向它,旁边标距离。
+## 太空里是六自由度、目标多半不在视野里 —— 以前遇到这种情况什么都不画,掉个头就找不到人了
+func _draw_target_arrow(tp: Vector3, col: Color, txt: String, ui: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	# 目标在相机坐标系里的方向:相机看 −Z,屏幕右 = 相机 +X,屏幕下 = 相机 −Y
+	var rel: Vector3 = cam.global_basis.transposed() * (tp - cam.global_position)
+	var a := Vector2(rel.x, -rel.y)
+	if a.length_squared() < 1.0e-6:
+		a = Vector2(0.0, 1.0)                      # 正后方:箭头朝下(拉杆 / 推杆掉头)
+	a = a.normalized()
+	var vs: Vector2 = _reticle.size
+	var half: Vector2 = vs / 2.0 - Vector2(54.0 * ui, 54.0 * ui)
+	var kx: float = half.x / absf(a.x) if absf(a.x) > 1.0e-4 else INF
+	var ky: float = half.y / absf(a.y) if absf(a.y) > 1.0e-4 else INF
+	var p: Vector2 = vs / 2.0 + a * minf(kx, ky)
+	var tip: Vector2 = p + a * (14.0 * ui)
+	var side: Vector2 = Vector2(-a.y, a.x) * (9.0 * ui)
+	var back: Vector2 = p - a * (6.0 * ui)
+	_reticle.draw_colored_polygon(PackedVector2Array([tip, back + side, back - side]), col)
+	_reticle.draw_string(F_MONO, p - a * (13.0 * ui) + Vector2(-40.0, 16.0 * ui), txt,
+			HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11, ICE_DIM)
 
 
 func _own_lock_progress() -> float:
@@ -394,7 +433,9 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("pause"):
 		var p := not get_tree().paused
 		get_tree().paused = p
-	if get_tree().paused and Input.is_key_pressed(KEY_Q):
+		_q_held_at_pause = Input.is_key_pressed(KEY_Q)
+	# Q 现在是偏航键(2026-12-26):按着 Q 转头时按下暂停,不能被当成"退回主菜单" —— 只认暂停之后才按下的 Q
+	if get_tree().paused and Input.is_key_pressed(KEY_Q) and not _q_held_at_pause:
 		get_tree().paused = false
 		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 		return
@@ -419,18 +460,32 @@ func _process(delta: float) -> void:
 	if _player == null or not _player.has_method("get_snapshot"):
 		return
 	var snap: Dictionary = _player.get_snapshot()
-	_set_text(_ias, "%d KT" % int(snap.get("ias_ms", 0.0) * 1.94384))
-	_set_text(_alt, "%d FT" % int(snap.get("altitude_m", 0.0) * 3.28084))
+	var alt_m: float = snap.get("altitude_m", 0.0)
+	var spd_now: float = snap.get("speed_ms", 0.0)
+	var in_space: bool = bool(snap.get("space", false))
+	if in_space:
+		# 太空:大数字是机动速度(真正由你控制的那个,0 ~ 800m/s),高度用 km。
+		# 以前这里报的是表速(太空里恒为 0)和英尺(同步轨道是 1.2 亿英尺)
+		_set_text(_ias, "%d M/S" % int(snap.get("maneuver_speed_ms", 0.0)))
+		_set_text(_alt, "%d KM" % int(alt_m / 1000.0))
+	else:
+		_set_text(_ias, "%d KT" % int(snap.get("ias_ms", 0.0) * 1.94384))
+		_set_text(_alt, ("%d KM" % int(alt_m / 1000.0)) if alt_m >= 20000.0 else ("%d FT" % int(alt_m * 3.28084)))
 	var fwd: Vector3 = _player.global_basis.z
 	_set_text(_hdg, "HDG %03d" % int(RadarLogic.heading_deg(fwd)))
 	_set_text(_gforce, "%.1f G" % snap.get("load_factor", 1.0))
 	_set_text(_score_lb, _score.banner())
 	var st: Dictionary = _weapons.get_state() if _weapons != null else {}
-	var alt_m: float = snap.get("altitude_m", 0.0)
-	var spd_now: float = snap.get("speed_ms", 0.0)
 	if _region_lb != null:
-		_set_text(_region_lb, "%s\n%s" % [OrbitS.region_name(Vector3(0, alt_m, 0)),
-				("M%.2f" % (spd_now / 340.0)) if alt_m < 20000.0 else ("VAC %.2fkm" % (alt_m / 1000.0))])
+		if in_space:
+			_set_text(_region_lb, "%s\nORB %.2f KM/S" % [OrbitS.region_name(Vector3(0, alt_m, 0)),
+					snap.get("orbital_speed_ms", 0.0) / 1000.0])
+		else:
+			_set_text(_region_lb, "%s\n%s" % [OrbitS.region_name(Vector3(0, alt_m, 0)),
+					("M%.2f" % (spd_now / 340.0)) if alt_m < 20000.0 else ("VAC %.2fkm" % (alt_m / 1000.0))])
+	if in_space and not _space_hinted:
+		_space_hinted = true
+		get_tree().call_group("radio", "say", "ORBIT MODE: Q/E YAW, X BRAKE", true)
 	_set_text(_ammo_lb, "GUN %d  MSL %d  FLR %d" % [st.get("gun_ammo", 0), st.get("missiles", 0), st.get("flares", 0)])
 	var thr: float = snap.get("throttle", 0.0)
 	var bw := _thr_bg.size.x * clampf(thr, 0.0, 1.0)

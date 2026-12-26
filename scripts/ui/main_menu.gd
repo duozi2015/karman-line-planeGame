@@ -55,6 +55,15 @@ func _ready() -> void:
 	var launch := _cta("▶  LAUNCH · 出击", true)
 	launch.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/flight_test.tscn"))
 	vb.add_child(launch)
+	# 轨道出击(2026-12-26 太空战):刷在同步轨道环旁,和启动参数 --space ring 是同一个出生点,带太空波次。
+	# 以前只能从命令行带 --space 进太空,而且那是观景模式、不刷敌机
+	var orbit := _cta("ORBIT · 轨道出击", false)
+	orbit.pressed.connect(func() -> void:
+		GameSession.spawn_space = true
+		GameSession.spawn_ring = true
+		GameSession.spawn_alt_km = 0.0
+		get_tree().change_scene_to_file("res://scenes/flight_test.tscn"))
+	vb.add_child(orbit)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 14)
