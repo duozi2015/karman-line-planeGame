@@ -1,7 +1,9 @@
 # res://scripts/enemy/enemy_missiles.gd
 ## 敌机导弹:所有敌机共用这一个节点(编组 "enemy_missiles";第一次发射时由敌机创建,挂在当前场景下,
 ## 换场景时跟着场景一起回收)。飞行用 core/missile.gd,和玩家的导弹同一套。
-##   fire(from, dir)        敌机发射:追踪玩家,命中掉 HIT_DAMAGE 点血
+##   fire(from, dir, frame_vel, space)   敌机发射:追踪玩家,命中掉 HIT_DAMAGE 点血。
+##                           太空里继承敌机的速度 frame_vel、用太空参数(2026-12-26):
+##                           轨道上大家 3 ~ 7.7km/s,不继承的话导弹以 120m/s 的绝对速度出膛,瞬间被甩到身后
 ##   deploy_decoy(pos, vel) 玩家投放诱饵弹:把正在追踪玩家、并且已经逼近到 [DECOY_NEAR, DECOY_FAR] 的导弹
 ##                           骗到诱饵点上。太早放(导弹还远)没用,太近也来不及 —— 这就是时机窗口
 ##   inbound_count()        正在追踪玩家(没被骗走)的导弹数:HUD 圆环 / 告警音经 Threat 从这里读
@@ -13,11 +15,13 @@ extends Node
 const MissileState = preload("res://scripts/core/missile.gd")
 const MissileVisual = preload("res://scripts/fx/missile_visual.gd")
 const Explosion = preload("res://scripts/fx/explosion.gd")
+const BodyKin = preload("res://scripts/combat/body_kin.gd")
 
 const HIT_DAMAGE := 60.0         # 玩家 100 血:一枚导弹打不死,两枚坠毁
 const DECOY_NEAR := 150.0        # m:比这更近的导弹骗不走
 const DECOY_FAR := 1400.0        # m:比这更远的导弹不受这一枚诱饵弹影响
 const DECOY_KEEP := 0.5          # 诱饵点保留玩家速度的几成(所以会落到玩家身后)
+const DECOY_KEEP_SPACE := 0.9    # 太空:轨道速度的 10% 已经是几百 m/s 的落后量,再多导弹就追不上诱饵点了
 const DECOY_LIFE := 2.5          # s:诱饵点存在多久
 
 var _player: Node3D = null
@@ -27,6 +31,7 @@ var _since_miss := 1.0e9         # s:没发生过就一直是很大的数
 var _miss_count := 0             # 一共脱靶了几枚(测试用来区分"这一次"和"上一次")
 var _last_miss_decoyed := false
 var _rng := RandomNumberGenerator.new()
+var _rig_hooked := false
 
 
 func _ready() -> void:
@@ -45,23 +50,25 @@ static func ensure(tree: SceneTree) -> Node:
 	return n
 
 
-func fire(from: Vector3, dir: Vector3) -> void:
+func fire(from: Vector3, dir: Vector3, frame_vel: Vector3 = Vector3.ZERO, space: bool = false) -> void:
 	var m = MissileState.new()
 	# 稍微歪一点出膛,不全是同一个弹道
 	var side := dir.cross(Vector3.UP)
 	if side.length_squared() < 1.0e-6:
 		side = Vector3.RIGHT
 	var aim: Vector3 = dir.rotated(side.normalized(), _rng.randf_range(-0.03, 0.03)).normalized()
-	m.launch(from, aim)
+	m.launch(from, aim, frame_vel, MissileState.PROFILE_SPACE if space else {})
 	var visual := MissileVisual.build()
 	add_child(visual)
-	MissileVisual.aim(visual, from, m.velocity)
+	MissileVisual.aim(visual, from, m.rel_velocity())
 	_shots.append({"state": m, "decoy": {}, "visual": visual})
 
 
-## 投放一枚诱饵弹。返回骗到了几枚导弹
-func deploy_decoy(pos: Vector3, vel: Vector3) -> int:
-	var d := {"position": pos + Vector3(0, -2.0, 0), "velocity": vel * DECOY_KEEP + Vector3(0, -6.0, 0), "life": DECOY_LIFE}
+## 投放一枚诱饵弹。返回骗到了几枚导弹。太空里(space = true)诱饵点保留九成速度、不受"重力"下坠
+func deploy_decoy(pos: Vector3, vel: Vector3, space: bool = false) -> int:
+	var d := {"position": pos + Vector3(0, -2.0, 0),
+		"velocity": vel * (DECOY_KEEP_SPACE if space else DECOY_KEEP) + (Vector3.ZERO if space else Vector3(0, -6.0, 0)),
+		"life": DECOY_LIFE, "g": 0.0 if space else 9.0}
 	_decoys.append(d)
 	var pl = _player_node()
 	var taken := 0
@@ -111,12 +118,17 @@ func _player_node() -> Node3D:
 
 
 func _physics_process(delta: float) -> void:
+	if not _rig_hooked:
+		var rig: Node = get_tree().get_first_node_in_group("origin_rig")
+		if rig != null:
+			rig.connect("origin_shifted", _on_origin_shifted)
+			_rig_hooked = true
 	_since_miss += delta
 	for d in _decoys:
 		if d.life > 0.0:
 			d.life -= delta
 			d.position += d.velocity * delta
-			d.velocity.y -= 9.0 * delta
+			d.velocity.y -= float(d.get("g", 9.0)) * delta
 	# 过期的诱饵点:导弹手里还攥着它的字典,数组里不用再留
 	_decoys = _decoys.filter(func(d) -> bool: return d.life > -2.0)
 
@@ -132,10 +144,13 @@ func _physics_process(delta: float) -> void:
 			if pl == null or not is_instance_valid(pl) or pl.is_dead():
 				done = true                         # 玩家已经不在了(坠毁 / 被打下来):导弹自毁,不算脱靶
 			else:
-				m.update(delta, {"position": pl.global_position, "velocity": pl.linear_velocity, "alive": true})
+				# 读模型速度:刚体速度被物理引擎截在 500m/s,在轨道上拿它算前置量 / 扫掠会错
+				var pv: Vector3 = BodyKin.velocity_of(pl)
+				m.update(delta, {"position": pl.global_position, "velocity": pv, "alive": true})
 				# 扫掠命中:导弹一步能飞 10m,只比点到点的距离会从机体里穿过去
-				var hit_r: float = MissileState.HIT_RADIUS
-				if _segment_distance(prev, m.position, pl.global_position) <= hit_r or m.hit:
+				var hit_r: float = (m as RefCounted).hit_radius()
+				if _segment_distance(prev, m.position, pl.global_position) <= hit_r \
+						or _segment_distance(prev, m.position, pl.global_position + (pv - (m as RefCounted).frame_vel) * delta) <= hit_r or m.hit:
 					hit_player = true
 					done = true
 				elif m.expired:
@@ -149,7 +164,7 @@ func _physics_process(delta: float) -> void:
 				_miss(true)
 		var vis: Node3D = rec.visual
 		if is_instance_valid(vis):
-			MissileVisual.aim(vis, m.position, m.velocity)
+			MissileVisual.aim(vis, m.position, (m as RefCounted).rel_velocity())
 			if done:
 				vis.queue_free()
 		if done:
@@ -163,6 +178,14 @@ func _physics_process(delta: float) -> void:
 		else:
 			keep.append(rec)
 	_shots = keep
+
+
+## 浮动原点挪了:在途导弹和诱饵点记在内存里的位置都是节点坐标,要跟着平移
+func _on_origin_shifted(delta: Vector3) -> void:
+	for rec in _shots:
+		(rec.state as RefCounted).position = ((rec.state as RefCounted).position as Vector3) + delta
+	for d in _decoys:
+		d.position = (d.position as Vector3) + delta
 
 
 func _miss(decoyed: bool) -> void:

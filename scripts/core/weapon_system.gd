@@ -20,10 +20,13 @@ const LOCK_RANGE := 7000.0    # 最大锁定距离 m
 const LOCK_TIME := 0.9        # 建立锁定所需时间 s
 const LOCK_DROP := 0.35       # 保持锁定所需的最低质量
 const LOCK_MIN_Q := 0.30      # 建立锁定所需的最低质量:低于它不积累、衰减(约等于目标偏离机头 30° 以外,或太远)
+const SPACE_LOCK_FOV_DEG := 30.0    # 太空:锁定锥更窄、锁得更远、更慢(机动速度几百 m/s,距离按公里算)
+const SPACE_LOCK_RANGE := 9000.0
+const SPACE_LOCK_TIME := 1.2        # 名义值;进度随距离变慢(同大气层):3km 约 2.3s、5.5km 约 5s
 const MISSILE_MAX := 4
 const CM_COOLDOWN := 1.5      # 干扰弹共用冷却 s
 
-var gun_ammo := 300
+var gun_ammo := 3000
 var gun_heat := 0.0
 var gun_overheated := false
 var gun_shot_timer := 0.0
@@ -33,9 +36,18 @@ var lock_phase := LockPhase.NONE
 var lock_progress := 0.0
 var missiles: Array = []
 
+var space := false                      # 当前在太空(挂载每帧按飞行模型设置):锁定参数和导弹参数切换
+var missile_frame: Vector3 = Vector3.ZERO   # 发射者的速度:太空里的导弹继承它
+
 var flare_count := 30
 var chaff_count := 20
 var cm_cooldown := 0.0
+
+
+## 按所在战场切换参数(每帧由挂载调用)。太空里记住发射者速度,发射时交给导弹继承
+func set_regime(in_space: bool, launcher_vel: Vector3) -> void:
+	space = in_space
+	missile_frame = launcher_vel if in_space else Vector3.ZERO
 
 
 func update(delta: float, launcher_pos: Vector3, launcher_fwd: Vector3, target: Dictionary) -> void:
@@ -62,21 +74,24 @@ func _update_lock(delta: float, pos: Vector3, fwd: Vector3, target: Dictionary) 
 	var alive: bool = target.get("alive", false)
 	var to_t: Vector3 = t_pos - pos
 	var dist := to_t.length()
+	var fov: float = SPACE_LOCK_FOV_DEG if space else LOCK_FOV_DEG
+	var rng: float = SPACE_LOCK_RANGE if space else LOCK_RANGE
+	var lock_time: float = SPACE_LOCK_TIME if space else LOCK_TIME
 	var q := 0.0
-	if alive and dist > 10.0 and dist < LOCK_RANGE:
+	if alive and dist > 10.0 and dist < rng:
 		var angle_deg := rad_to_deg(fwd.normalized().angle_to(to_t / dist))
-		if angle_deg <= LOCK_FOV_DEG:
-			q = (1.0 - angle_deg / LOCK_FOV_DEG) * (1.0 - dist / LOCK_RANGE)
+		if angle_deg <= fov:
+			q = (1.0 - angle_deg / fov) * (1.0 - dist / rng)
 
 	if lock_phase == LockPhase.LOCKED:
-		lock_progress = clampf(lock_progress + (1.0 if q > LOCK_DROP else -0.8) * delta / LOCK_TIME, 0.0, 1.0)
+		lock_progress = clampf(lock_progress + (1.0 if q > LOCK_DROP else -0.8) * delta / lock_time, 0.0, 1.0)
 		if lock_progress <= 0.0:
 			lock_phase = LockPhase.NONE
 	else:
 		# 目标太偏 / 太远(质量不足)时 progress 衰减。以前只要 q > 0.15 就龟速积累:
 		# 一架偏在机头旁边 35° 的靶机会让锁定进度永远是 0.0x —— HUD 的"锁定中"状态因此常亮
 		var rate: float = (q - 0.15) if q >= LOCK_MIN_Q else -0.6
-		lock_progress = clampf(lock_progress + rate * delta / LOCK_TIME, 0.0, 1.0)
+		lock_progress = clampf(lock_progress + rate * delta / lock_time, 0.0, 1.0)
 		if lock_progress >= 1.0:
 			lock_phase = LockPhase.LOCKED
 
@@ -106,7 +121,7 @@ func try_fire_missile(from: Vector3, dir: Vector3) -> bool:
 		return false
 	missile_count -= 1
 	var m = MissileState.new()
-	m.launch(from, dir)
+	m.launch(from, dir, missile_frame, MissileState.PROFILE_SPACE if space else {})
 	missiles.append(m)
 	return true
 

@@ -12,13 +12,16 @@ signal flare_deployed
 
 const WeaponSystem = preload("res://scripts/core/weapon_system.gd")
 const MissileVisual = preload("res://scripts/fx/missile_visual.gd")
+const BodyKin = preload("res://scripts/combat/body_kin.gd")
 
 const GUN_DAMAGE := 8.0
 const MISSILE_DAMAGE := 80.0
 const GUN_RANGE := 2600.0
+const GUN_RANGE_SPACE := 3200.0     # 太空里机炮的作用距离(瞬发命中,和大气层同一套)
 const GUN_SPREAD := 0.006
 const TRACER_LIFETIME := 0.08
 const KEEP_RATIO := 1.25            # 自动选目标的滞回:当前目标的分数不超过最佳候选的 1.25 倍就不换
+const TARGET_MAX_DIST := 30000.0    # m:更远的不当选(太空锁定距离 9km、重新包抄的门槛 60km;地面靶场的靶机留在几百公里外时不算目标)
 
 var ws = WeaponSystem.new()
 var _target_node: Node3D = null
@@ -27,6 +30,7 @@ var _target_manual := false        # 玩家按 target_next 手动选的:保持�
 var _shots: Array = []
 var _tracers: Array = []
 var _pool: VfxPool
+var _rig_hooked := false           # 已订阅浮动原点的挪动通知
 
 
 func _ready() -> void:
@@ -39,12 +43,36 @@ func _physics_process(delta: float) -> void:
 	var body := get_parent() as Node3D
 	if body == null:
 		return
+	_hook_origin_rig()
+	ws.set_regime(_in_space(body), BodyKin.velocity_of(body))     # 太空:锁定参数切换,导弹继承本机速度(读模型:刚体速度被引擎截在 500)
 	_pick_target(body)
 	var fwd: Vector3 = body.global_basis * Vector3(0, 0, 1)
 	ws.update(delta, body.global_position, fwd, _target_data())
 	_handle_input(body, fwd)
 	_update_shots(delta)
 	_update_tracers(delta)
+
+
+## 本机是否在太空(按飞行模型的动压判定;拿不到模型时当作在大气层里)
+func _in_space(body: Node3D) -> bool:
+	var mdl = body.get("model")
+	return mdl != null and mdl.has_method("in_space") and mdl.in_space()
+
+
+func _hook_origin_rig() -> void:
+	if _rig_hooked:
+		return
+	var rig: Node = get_tree().get_first_node_in_group("origin_rig")
+	if rig == null:
+		return
+	rig.connect("origin_shifted", _on_origin_shifted)
+	_rig_hooked = true
+
+
+## 浮动原点挪了:在途导弹记在内存里的位置是节点坐标,要跟着平移(否则原点一挪,导弹瞬移几百公里)
+func _on_origin_shifted(delta: Vector3) -> void:
+	for rec in _shots:
+		(rec.state as RefCounted).position = ((rec.state as RefCounted).position as Vector3) + delta
 
 
 func _enemies() -> Array:
@@ -73,6 +101,8 @@ func _pick_target(body: Node3D) -> void:
 	var cur_score := INF
 	for e in list:
 		var to: Vector3 = e.global_position - body.global_position
+		if to.length() > TARGET_MAX_DIST:
+			continue
 		var ang: float = rad_to_deg(fwd.normalized().angle_to(to.normalized()))
 		if ang > 70.0:
 			continue
@@ -89,6 +119,15 @@ func _pick_target(body: Node3D) -> void:
 		_target_manual = false
 	if cur_ok and cur_score <= best_score * KEEP_RATIO:
 		return
+	if best == null:
+		# 机头 70° 内一个候选都没有(太空里敌机可能在任何方向 —— 咬尾时就在正后方):
+		# 选最近的一架,让 HUD 的目标框 / 屏外箭头有东西可指;锁定仍然只在锥内积累
+		var nearest := TARGET_MAX_DIST
+		for e in list:
+			var d: float = (e.global_position - body.global_position).length()
+			if d < nearest:
+				nearest = d
+				best = e
 	_target_node = best
 	_target_index = list.find(best)
 
@@ -96,7 +135,7 @@ func _pick_target(body: Node3D) -> void:
 func _target_data() -> Dictionary:
 	if is_instance_valid(_target_node):
 		var alive: bool = not (_target_node.has_method("is_dead") and _target_node.is_dead())
-		return {"position": _target_node.global_position, "velocity": _target_node.linear_velocity, "alive": alive}
+		return {"position": _target_node.global_position, "velocity": BodyKin.velocity_of(_target_node), "alive": alive}
 	return {"position": Vector3.ZERO, "velocity": Vector3.ZERO, "alive": false}
 
 
@@ -108,7 +147,7 @@ func _handle_input(body: Node3D, fwd: Vector3) -> void:
 	if Input.is_action_just_pressed("flare"):
 		if ws.deploy_flare():
 			# 诱饵弹真的有用:通知敌机导弹节点,把逼近中的导弹骗到身后的诱饵点上
-			get_tree().call_group("enemy_missiles", "deploy_decoy", body.global_position, body.linear_velocity)
+			get_tree().call_group("enemy_missiles", "deploy_decoy", body.global_position, BodyKin.velocity_of(body), _in_space(body))
 			flare_deployed.emit()
 			# (以前不看返回值:冷却中、没弹了也照样放特效、发信号)
 
@@ -125,9 +164,10 @@ func _fire_guns(body: Node3D, fwd: Vector3) -> void:
 	dir = dir.rotated(fwd, randf_range(-GUN_SPREAD, GUN_SPREAD))
 	var from := _muzzle_pos(body, fwd)
 	var space := body.get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(from, from + dir * GUN_RANGE)
+	var rng: float = GUN_RANGE_SPACE if _in_space(body) else GUN_RANGE
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * rng)
 	var hit := space.intersect_ray(q)
-	var end_pos: Vector3 = hit.position if hit else from + dir * GUN_RANGE
+	var end_pos: Vector3 = hit.position if hit else from + dir * rng
 	if hit and hit.collider is Node and (hit.collider as Node).is_in_group("enemies"):
 		var node := hit.collider as Node
 		var was_dead: bool = node.has_method("is_dead") and node.is_dead()
@@ -184,7 +224,7 @@ func _update_shots(delta: float) -> void:
 		if is_instance_valid(tgt):
 			var tdata := {
 				"position": (tgt as Node3D).global_position,
-				"velocity": (tgt as Node3D).linear_velocity,
+				"velocity": BodyKin.velocity_of(tgt),
 				"alive": not (tgt.has_method("is_dead") and tgt.is_dead()),
 			}
 			m.update(delta, tdata)
@@ -204,7 +244,8 @@ func _update_shots(delta: float) -> void:
 		else:
 			done = true
 		if rec.visual is Node3D and is_instance_valid(rec.visual):
-			MissileVisual.aim(rec.visual as Node3D, m.position, m.velocity)
+			# 朝向用相对速度:太空里导弹的运动方向是它相对发射者参考系的那一个
+			MissileVisual.aim(rec.visual as Node3D, m.position, m.rel_velocity())
 			if done:
 				(rec.visual as Node3D).queue_free()
 		if not done:
@@ -225,11 +266,14 @@ func _update_tracers(delta: float) -> void:
 	_tracers = keep
 
 
+## 当前目标;已经被释放的(击落后延时回收)返回 null。
+## 以前直接把 _target_node 交出去:目标死后、下一次选目标之前的那几帧,HUD 拿到的是已释放的节点,
+## 赋给 Node3D 变量时每帧报 "Trying to assign invalid previously freed instance",目标框画不出来(2026-12-26 太空战冒烟查出来的)
 func get_target() -> Node3D:
-	return _target_node
+	return _target_node if is_instance_valid(_target_node) else null
 
 
 func get_state() -> Dictionary:
 	var st: Dictionary = ws.get_state()
-	st["target"] = _target_node
+	st["target"] = get_target()
 	return st
