@@ -2,13 +2,17 @@
 ## T9 玩家武器挂载:持有 WeaponSystem(纯逻辑)+ 机炮射线命中 + 导弹追踪 + 曳光。
 ## 移植自 super_plane,适配卡门线键位(design.md §12:gun/missile/flare/target_next)
 ## 与反馈事件(击中/击杀信号给 HUD 与无线电)。
+## 导弹分型(2026-12-26,型号表 core/missile_defs.gd):P 键换弹种;ATM-02N 在途时每一步问"目标还在不在锁定范围",
+## 不在就断引导(导弹沿弹道直飞,不重锁)并通知 HUD。
 
 extends Node
 
 signal target_hit(node: Node, amount: float)
 signal target_killed(node: Node)
-signal fired_missile(target: Node)
+signal fired_missile(target: Node, missile: String)        # missile = 弹种名(ATM-01N / SPA-01P …)
 signal flare_deployed
+signal missile_selected(missile: String)                   # P 键换了弹种
+signal missile_guidance_lost(missile: String)              # 需要保持锁定的导弹出了锁定范围(ATM-02N)
 
 const WeaponSystem = preload("res://scripts/core/weapon_system.gd")
 const MissileVisual = preload("res://scripts/fx/missile_visual.gd")
@@ -49,7 +53,7 @@ func _physics_process(delta: float) -> void:
 	var fwd: Vector3 = body.global_basis * Vector3(0, 0, 1)
 	ws.update(delta, body.global_position, fwd, _target_data())
 	_handle_input(body, fwd)
-	_update_shots(delta)
+	_update_shots(delta, body)
 	_update_tracers(delta)
 
 
@@ -144,6 +148,11 @@ func _handle_input(body: Node3D, fwd: Vector3) -> void:
 		_fire_guns(body, fwd)
 	if Input.is_action_just_pressed("missile"):
 		_fire_missile(body, fwd)
+	if Input.is_action_just_pressed("missile_next"):
+		# P 键:在本战场的弹种之间循环(大气层 ATM 系列 / 太空 SPA 系列);都打光了就不换
+		var before: String = ws.current
+		if ws.cycle_missile() != before:
+			missile_selected.emit(ws.current)
 	if Input.is_action_just_pressed("flare"):
 		if ws.deploy_flare():
 			# 诱饵弹真的有用:通知敌机导弹节点,把逼近中的导弹骗到身后的诱饵点上
@@ -201,21 +210,27 @@ func _var_tracer(a: Vector3, b: Vector3) -> void:
 
 
 func _fire_missile(body: Node3D, fwd: Vector3) -> void:
-	if not is_instance_valid(_target_node):
+	if not is_instance_valid(_target_node) or ws.current == "":
 		return
+	var fired: String = ws.current            # 打光的弹种发射后会自动换到下一种,所以先记下打的是谁
+	var def: Dictionary = ws.current_def()
 	if not ws.try_fire_missile(body.global_position, fwd):
 		return
 	get_tree().call_group("engine_sfx", "missile_launch")
 	var m = ws.missiles.pop_back()
 	var visual := MissileVisual.build()
 	add_child(visual)
-	MissileVisual.aim(visual, m.position, m.velocity)
-	_shots.append({"state": m, "target": _target_node, "visual": visual})
+	MissileVisual.aim(visual, m.position, m.rel_velocity())
+	# 需要保持锁定的弹种(keep_lock)记住它自己的锁定锥和射程:在途时按它判"目标还在不在范围内",
+	# 和玩家之后换到哪个弹种无关
+	_shots.append({"state": m, "target": _target_node, "visual": visual, "missile": fired,
+		"keep_lock": bool(def.get("keep_lock", false)), "fov": float(def.get("fov_deg", 0.0)),
+		"range": float(def.get("range", 0.0)), "lost": false})
 	_target_node.set("missile_incoming", true)
-	fired_missile.emit(_target_node)
+	fired_missile.emit(_target_node, fired)
 
 
-func _update_shots(delta: float) -> void:
+func _update_shots(delta: float, body: Node3D) -> void:
 	var keep: Array = []
 	for rec in _shots:
 		var m = rec.state
@@ -227,7 +242,16 @@ func _update_shots(delta: float) -> void:
 				"velocity": BodyKin.velocity_of(tgt),
 				"alive": not (tgt.has_method("is_dead") and tgt.is_dead()),
 			}
-			m.update(delta, tdata)
+			# 需要保持锁定的导弹(ATM-02N):目标还在"机头前方的锁定锥 + 射程"里才继续引导;
+			# 出过一次范围就永久断引导,导弹沿弹道直飞到射程耗尽(用户 2026-12-26 指定的规则)
+			var guided := true
+			if bool(rec.get("keep_lock", false)):
+				guided = not bool(rec.lost) and WeaponSystem.in_lock_zone(body.global_position,
+						body.global_basis * Vector3(0, 0, 1), tdata, float(rec.fov), float(rec.range))
+			m.update(delta, tdata, guided)
+			if bool(rec.get("keep_lock", false)) and m.lock_lost and not bool(rec.lost):
+				rec.lost = true
+				missile_guidance_lost.emit(String(rec.missile))
 			if m.hit:
 				var was_dead: bool = tgt.has_method("is_dead") and tgt.is_dead()
 				tgt.take_damage(MISSILE_DAMAGE)
@@ -276,4 +300,10 @@ func get_target() -> Node3D:
 func get_state() -> Dictionary:
 	var st: Dictionary = ws.get_state()
 	st["target"] = get_target()
+	# 在途导弹(HUD 提示"保持锁定 / 引导已丢失"用):弹种、是否需要保持锁定、是否已经断了引导
+	var flying: Array = []
+	for rec in _shots:
+		flying.append({"missile": String(rec.get("missile", "")), "keep_lock": bool(rec.get("keep_lock", false)),
+			"lost": bool(rec.get("lost", false))})
+	st["msl_inflight"] = flying
 	return st

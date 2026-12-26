@@ -90,36 +90,23 @@ func test_space_missile_cannot_catch_a_sprinting_target() -> void:
 	Harness.assert_true(m.expired and not m.hit, "冲刺的目标追不上:脱靶(hit=%s)" % str(m.hit))
 
 
-## ⑤ 太空锁定:锥更窄、更远、更慢。5.5km 正前方的目标在太空能锁、在大气层里超出距离
-func test_space_lock_is_narrower_longer_and_slower() -> void:
+## ⑤ 太空锁定按弹种走(2026-12-26 导弹分型):SPA-01N 射程 5km,锁不了 5.5km 的目标;换到 SPA-01P(7.5km)就能锁。
+##    锁定时间在包线内基本不变(贴脸 1.2s,射程边约 1.6s)
+func test_space_lock_follows_the_missile_type() -> void:
 	var far := {"position": Vector3(0, 0, 5500.0), "velocity": Vector3.ZERO, "alive": true}
 	var ws = WeaponSystem.new()
 	ws.set_regime(true, LEO)
+	Harness.assert_eq(ws.current, "SPA-01N", "太空里默认是 SPA-01N")
+	for i in 120:
+		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), far)
+	Harness.assert_true(float(ws.lock_progress) == 0.0, "SPA-01N 射程 5km:5.5km 的目标锁不上(进度 %.2f)" % float(ws.lock_progress))
+	Harness.assert_true(ws.cycle_missile() == "SPA-01P", "P 键:SPA-01N → SPA-01P")
 	var steps := 0
 	while not ws.is_locked() and steps < 200:
 		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), far)
 		steps += 1
-	Harness.assert_true(ws.is_locked(), "太空:5.5km 正前方的目标能锁上")
-	Harness.assert_true(float(steps) * 0.05 < 5.6, "太空:5.5km(接近锁定距离的边)约 5s 锁上(实际 %.2fs)" % (float(steps) * 0.05))
-	var near := {"position": Vector3(0, 0, 3000.0), "velocity": Vector3.ZERO, "alive": true}
-	var wn = WeaponSystem.new()
-	wn.set_regime(true, LEO)
-	var n := 0
-	while not wn.is_locked() and n < 200:
-		wn.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), near)
-		n += 1
-	Harness.assert_true(float(n) * 0.05 > 1.6 and float(n) * 0.05 < 3.4, "太空:3km 约 2.3s 锁上(实际 %.2fs)—— 近的锁得快" % (float(n) * 0.05))
-	var air = WeaponSystem.new()
-	air.set_regime(false, Vector3.ZERO)
-	for i in 200:
-		air.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), far)
-	Harness.assert_true(not air.is_locked(), "大气层:5.5km 已超出锁定距离(7000km 的 70% 以内才积累)")
-	var side := {"position": Vector3(sin(deg_to_rad(20.0)), 0, cos(deg_to_rad(20.0))) * 3000.0, "velocity": Vector3.ZERO, "alive": true}
-	var sp = WeaponSystem.new()
-	sp.set_regime(true, LEO)
-	for i in 200:
-		sp.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), side)
-	Harness.assert_true(not sp.is_locked(), "太空:偏离机头 20° 的目标锁不上(锥 30°,加上最低质量要求)")
+	Harness.assert_true(ws.is_locked() and steps * 0.05 < 4.0, "SPA-01P:5.5km 正前方的目标 %.2fs 锁上" % (steps * 0.05))
+	Harness.assert_true(steps * 0.05 < 2.6, "SPA-01P:在射程边上(5.5km / 7.5km)锁定也只要 2.5s 以内(实际 %.2fs)—— 锁定时间在包线内基本不变" % (steps * 0.05))
 
 
 ## ⑥ 太空自动驾驶:目标在右 → 右偏航;在上方 → 拉杆;在侧后方 → 两个轴一起满舵掉头

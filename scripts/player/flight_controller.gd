@@ -156,6 +156,7 @@ func _ensure_input_actions() -> void:
 		"brake": KEY_X,
 		# 战斗按键兜底(设计主键:鼠标左键=gun、右键=missile、F=flare)
 		"gun": KEY_SPACE, "missile": KEY_M, "flare": KEY_F,
+		"missile_next": KEY_P,                  # 切换导弹弹种(手柄:十字键左)
 	}
 	# 飞行轴(不含机炮 / 导弹这类战斗键)除了手柄映射还必须有键盘键:输入表里的键盘事件被抹掉时在这里补回。
 	# (2026-12-26 加 Q/E 偏航时顺手加固:以前只在 action 完全没有事件时才补,而偏航一直有手柄事件 → 键盘永远补不上)

@@ -83,9 +83,9 @@ func test_fire_missile_requires_lock() -> void:
 	for i in 40:
 		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), t)
 	Harness.assert_true(ws.is_locked(), "前置条件：已锁定")
-	var cnt: int = ws.missile_count
+	var cnt: int = ws.ammo_left()
 	Harness.assert_true(ws.try_fire_missile(Vector3.ZERO, Vector3(0, 0, 1)), "锁定后可发射")
-	Harness.assert_eq(ws.missile_count, cnt - 1, "消耗一枚导弹")
+	Harness.assert_eq(ws.ammo_left(), cnt - 1, "消耗当前弹种的一枚导弹")
 	Harness.assert_eq(ws.missiles.size(), 1, "生成一枚在途导弹")
 
 

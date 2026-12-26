@@ -23,6 +23,7 @@ func test_flight_keys_match_the_documented_scheme() -> void:
 	Harness.assert_eq(_physical_key("yaw_left"), KEY_Q, "Q = 左偏航(太空里转头用)")
 	Harness.assert_eq(_physical_key("yaw_right"), KEY_E, "E = 右偏航")
 	Harness.assert_eq(_physical_key("afterburner"), KEY_SPACE, "空格 = 加力")
+	Harness.assert_eq(_physical_key("missile_next"), KEY_P, "P = 切换导弹弹种(用户 2026-12-26 指定)")
 
 
 ## 横滚必须走 roll 通道(角速度指令),不能走"自动压坡度"的 turn 通道 —— 用户 2026-12-20 明确要 A/D 横滚
