@@ -23,7 +23,7 @@ const LOCK_MIN_Q := 0.30      # 建立锁定所需的最低质量:低于它不�
 const SPACE_LOCK_FOV_DEG := 30.0    # 太空:锁定锥更窄、锁得更远、更慢(机动速度几百 m/s,距离按公里算)
 const SPACE_LOCK_RANGE := 9000.0
 const SPACE_LOCK_TIME := 1.2        # 名义值;进度随距离变慢(同大气层):3km 约 2.3s、5.5km 约 5s
-const MISSILE_MAX := 4
+const MISSILE_MAX := 20
 const CM_COOLDOWN := 1.5      # 干扰弹共用冷却 s
 
 var gun_ammo := 3000
