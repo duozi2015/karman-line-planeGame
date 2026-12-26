@@ -58,6 +58,7 @@ func _spawn() -> void:
 	gs.set("spawn_alt_km", 0.0)
 	_world = (load("res://scenes/flight_test.tscn") as PackedScene).instantiate()
 	root.add_child(_world)
+	_world.get_node_or_null("WaveDirector").set("_running", true)   # 只测碰撞:波次导演关掉,敌机不来捣乱
 	_player = _world.get_node("Player")
 	_yard = get_first_node_in_group("orbit_yard")
 	_field = _yard.get("_field")

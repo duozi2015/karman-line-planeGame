@@ -342,23 +342,26 @@ func _process(_delta: float) -> bool:
 	return true
 
 
-## 在玩家前方(迎头飞来)/ 后方(咬尾追来)摆一架真实敌机。位置和朝向必须写进它的飞行模型状态:
-## 只设节点位置会被它自己的 _integrate_forces 覆盖掉(敌机出生位置"不生效"的老毛病)
+## 在玩家前方(迎头飞来)/ 后方(咬尾追来)摆一架真实敌机。走 spawn_at:位置、朝向、速度一起写进飞行模型状态。
+## 只设节点位置会被它自己的 _integrate_forces 覆盖掉(敌机出生位置"不生效"的老毛病);
+## 以前这里还是拿节点坐标当 master 坐标写 —— 大气层里原点偏移约等于 0 碰巧没事,在轨道上会把敌机放进地球里。
+## 太空里敌机继承玩家的速度(轨道上不继承的话,220m/s 的敌机瞬间被甩到视线外),迎头的那架再叠加一个接近速度。
 func _spawn_foe() -> void:
 	var pl := _world.get_node("Player") as Node3D
 	var scn: PackedScene = load("res://scenes/enemy.tscn")
 	var e: RigidBody3D = scn.instantiate()
 	root.add_child(e)
-	var b: Basis = pl.global_basis
+	var mb: Basis = pl.model.state.basis
+	var m0: Vector3 = pl.get_master_position()
+	var in_space: bool = bool(pl.model.in_space())
+	var base_vel: Vector3 = pl.model.state.velocity if in_space else Vector3.ZERO
+	var up: Vector3 = mb.y if absf(mb.y.dot(mb.z)) < 0.98 else Vector3.RIGHT
 	if _foe == "front":
-		e.model.state.position = pl.global_position + b.z * _foe_dist
-		e.model.state.velocity = -b.z * 220.0
-		e.model.state.basis = Basis.looking_at(b.z, Vector3.UP)       # 机头(+Z)朝着玩家
+		# 机头(+Z = looking_at 的 −Z 反方向)朝着玩家:looking_at 的参数是 −Z 要指的方向
+		e.spawn_at(m0 + mb.z * _foe_dist, Basis.looking_at(mb.z, up), base_vel - mb.z * (250.0 if in_space else 220.0))
 	else:
-		e.model.state.position = pl.global_position - b.z * _foe_dist
-		e.model.state.velocity = b.z * 220.0
-		e.model.state.basis = Basis.looking_at(-b.z, Vector3.UP)      # 机头(+Z)朝着玩家
-	print("SHOT: foe %s at %.0fm (tick %d)" % [_foe, _foe_dist, _f])
+		e.spawn_at(m0 - mb.z * _foe_dist, Basis.looking_at(-mb.z, up), base_vel + (Vector3.ZERO if in_space else mb.z * 220.0))
+	print("SHOT: foe %s at %.0fm (tick %d, %s)" % [_foe, _foe_dist, _f, "太空:继承玩家速度" if in_space else "大气层"])
 
 
 ## 自由机位:站在玩家旁边朝 yaw/pitch 看(验星球/星场/地平线用)
