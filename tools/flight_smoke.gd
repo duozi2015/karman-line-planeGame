@@ -94,17 +94,18 @@ func _process(_delta: float) -> bool:
 				quit(1)
 				return true
 		if _f == 145:
-			# 端到端方向契约之二:D(横滚)按 0.4s 必须压出明显的右坡度(机背朝右)
+			# 端到端方向契约之二:D(横滚)按 0.4s 必须压出明显的右坡度。
+			# 右 = 前 × 上:机头朝 +Z、+Y 朝上时右翼在 −X,所以"机背朝右"是机背的 x 分量为负
 			var ux: float = (_player.model.state.basis as Basis).y.x
-			if ux < 0.6:
-				printerr("SMOKE FAIL: D 键(横滚)按 0.4s 应压到右坡度(机背 x 分量 %.2f,应 > 0.6)" % ux)
+			if ux > -0.6:
+				printerr("SMOKE FAIL: D 键(横滚)按 0.4s 应压到右坡度(机背 x 分量 %.2f,应 < -0.6)" % ux)
 				quit(1)
 				return true
 		if _f == 240:
-			# 压坡 + 拉杆 1.6s:航向必须向右(+X)
+			# 压坡 + 拉杆 1.6s:航向必须向右(右是 −X,所以机头 x 分量为负)
 			var hx: float = (_player.model.state.basis as Basis).z.x
-			if hx < 0.35:
-				printerr("SMOKE FAIL: 压坡度 + 拉杆(S 键)1.6s 应明显右转(机头 x 分量 %.2f)" % hx)
+			if hx > -0.35:
+				printerr("SMOKE FAIL: 压坡度 + 拉杆(S 键)1.6s 应明显右转(机头 x 分量 %.2f,应 < -0.35)" % hx)
 				quit(1)
 				return true
 			_hx240 = hx
@@ -136,7 +137,7 @@ func _process(_delta: float) -> bool:
 				Input.action_release(a)
 			var hp: float = float(_player.get_snapshot().get("player_hp", -1.0))
 			var snap: Dictionary = _player.get_snapshot()
-			print("SMOKE: 方向契约:S 键 2s 高度 2000 → %.0f(抬头爬升)· D 键压坡 + S 键拉杆 1.6s 后机头 x 分量 %.2f(右转)" % [_y120, _hx240])
+			print("SMOKE: 方向契约:S 键 2s 高度 2000 → %.0f(抬头爬升)· D 键压坡 + S 键拉杆 1.6s 后机头 x 分量 %.2f,负 = 朝右转)" % [_y120, _hx240])
 			print("SMOKE: pos=(%.0f, %.0f, %.0f)  min_y=%.1f  dead_frames=%d  hp=%.0f  afb=%s  y_end=%.0f  speed=%.0f  bank=%.0f°  ab_fuel=%.2f"
 					% [p.x, p.y, p.z, _min_y, _dead_frames, hp, str(snap.get("afterburner", false)), p.y,
 					float(snap.get("speed_ms", 0.0)), float(snap.get("bank_deg", 0.0)), float(snap.get("ab_fuel", -1.0))])

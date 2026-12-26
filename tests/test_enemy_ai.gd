@@ -62,18 +62,19 @@ func test_steer_toward_target() -> void:
 	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(0, 200, 1000)))
 	# 目标偏上 → 期望抬头（pitch>0）
 	Harness.assert_true(ai.control.pitch > 0.0, "目标在上方应抬头 pitch, got %.2f" % ai.control.pitch)
-	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(200, 0, 1000)))
-	# 目标偏右 → 期望偏航（yaw>0）
+	# 机体是右手系(+Z 机头、+Y 上):+X 是左翼,右前方是 −X
+	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(-200, 0, 1000)))
+	# 目标偏右 → 期望右偏航(yaw>0)
 	Harness.assert_true(ai.control.yaw > 0.0, "目标在右侧应右偏航 yaw, got %.2f" % ai.control.yaw)
 
 
 ## 目标在侧方:走"自动压坡度"的转向通道,不能给横滚(新模型里 roll 是角速度指令 —— 给了就一直滚)
 func test_lateral_steering_uses_turn_not_roll() -> void:
 	var ai = EnemyAI.new()
-	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(800, 0, 1000)))
+	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(-800, 0, 1000)))
 	Harness.assert_true(float(ai.control.turn) > 0.5, "目标在右前方:自动压坡度右转(turn %.2f)" % float(ai.control.turn))
 	Harness.assert_true(float(ai.control.roll) == 0.0, "不给横滚指令(roll %.2f)" % float(ai.control.roll))
-	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(-800, 0, 1000)))
+	ai.update(0.05, _ctx(Vector3.ZERO, Vector3(800, 0, 1000)))
 	Harness.assert_true(float(ai.control.turn) < -0.5, "目标在左前方:自动压坡度左转(turn %.2f)" % float(ai.control.turn))
 
 

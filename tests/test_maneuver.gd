@@ -1,7 +1,8 @@
 # res://tests/test_manoeuvre.gd
 ## M1 — 操纵:A/D 横滚(角速度指令、桶滚、松手回平、带杆保持坡度)、压坡度 + 拉杆转弯、倒飞是推杆、
 ## 转向通道(AI / 鼠标用的协调转弯)、转向率随空速有峰值、拉杆推杆、低速还有舵效、阶跃输入是平滑的。
-## 方向契约在这里锁"action → 模型"这一半:pull 拉杆抬头、roll 右滚、turn 右转;
+## 方向契约在这里锁"action → 模型"这一半:pull 拉杆抬头、roll 右滚、turn 右转。
+## 判左右一律用真实世界的右(机头朝 +Z、+Y 朝上时右翼在 −X),不看机体 +X。
 ## "键位 → action"那一半(S 拉杆、W 推杆、A/D 横滚)在 test_input_contract.gd。
 
 extends RefCounted
@@ -10,6 +11,7 @@ const Harness = preload("res://tests/test_harness.gd")
 const FlightModel = preload("res://scripts/core/flight_model.gd")
 const ControlInputs = preload("res://scripts/core/control_inputs.gd")
 const DT := 1.0 / 60.0
+const RIGHT0 := Vector3(-1.0, 0.0, 0.0)       # 机头朝 +Z、+Y 朝上时的"右"(右手系:右 = 前 × 上)
 
 
 func _cruise(speed: float = 250.0, throttle: float = 1.0) -> Array:
@@ -32,6 +34,17 @@ func _fwd(rig: Array) -> Vector3:
 
 func _up(rig: Array) -> Vector3:
 	return ((rig[0] as RefCounted).state.basis as Basis) * Vector3(0.0, 1.0, 0.0)
+
+
+## 真实世界的"右翼矢量" = −basis.x:机体是右手系(+Z 机头、+Y 朝上),右翼在 −X。
+## 以前这些测试拿 up.x / fwd.x > 0 当"朝右",那是镜像的约定(2026-12-20 用户指出按 D 实际向左滚)。
+func _right_wing(rig: Array) -> Vector3:
+	return ((rig[0] as RefCounted).state.basis as Basis) * RIGHT0
+
+
+## 朝世界右方的分量(平飞时机头朝 +Z,右翼一侧是 −X)
+func _rightward(v: Vector3) -> float:
+	return v.dot(RIGHT0)
 
 
 ## 满杆转弯,取 0.5s 之后的转向率峰值(°/s)
@@ -60,9 +73,9 @@ func test_turn_stick_is_a_coordinated_level_turn() -> void:
 	(rig[1] as RefCounted).turn = 1.0
 	_run(rig, 2.0)
 	var m: RefCounted = rig[0]
-	Harness.assert_true(float(m.bank) > deg_to_rad(60.0), "D 按下 2s 压到右坡度(%.0f°)" % rad_to_deg(float(m.bank)))
-	Harness.assert_true(_up(rig).x > 0.1, "右坡度:机背朝右(up.x = %.2f)" % _up(rig).x)
-	Harness.assert_true(_fwd(rig).x > 0.3, "航向右转(fwd.x = %.2f)" % _fwd(rig).x)
+	Harness.assert_true(float(m.bank) > deg_to_rad(60.0), "转向杆满 2s 压到右坡度(%.0f°)" % rad_to_deg(float(m.bank)))
+	Harness.assert_true(_rightward(_up(rig)) > 0.1, "右坡度:机背朝右(up·右 = %.2f)" % _rightward(_up(rig)))
+	Harness.assert_true(_rightward(_fwd(rig)) > 0.3, "航向右转(fwd·右 = %.2f)" % _rightward(_fwd(rig)))
 	var drift: float = ((m.state.position as Vector3).y - 2000.0)
 	Harness.assert_true(absf(drift) < 25.0, "协调转弯不掉高度(2s 漂 %.0fm)" % drift)
 	var rate: float = rad_to_deg(float(m.turn_rate))
@@ -121,7 +134,7 @@ func test_banked_pull_turns_toward_the_low_wing() -> void:
 	_run(rig, 0.5)
 	var f: Vector3 = _fwd(rig)
 	Harness.assert_true(b0 > 60.0, "前提:拉杆前已经在右坡度(%.0f°)" % b0)
-	Harness.assert_true(f.x > 0.1, "右滚拉杆向右转(fwd.x = %.2f)" % f.x)
+	Harness.assert_true(_rightward(f) > 0.1, "右滚拉杆向右转(fwd·右 = %.2f)" % _rightward(f))
 	Harness.assert_true(f.y < 0.3, "不是朝世界上方爬升(fwd.y = %.2f)" % f.y)
 
 
@@ -131,7 +144,7 @@ func test_manual_roll_right_and_level_off() -> void:
 	var m: RefCounted = rig[0]
 	(rig[1] as RefCounted).roll = 1.0
 	_run(rig, 0.3)
-	Harness.assert_true(_up(rig).x > 0.3, "E 按住 0.3s 右滚(up.x = %.2f)" % _up(rig).x)
+	Harness.assert_true(_right_wing(rig).y < -0.3, "D 按住 0.3s 右滚:右翼下沉(右翼 y = %.2f)" % _right_wing(rig).y)
 	var b0: float = absf(rad_to_deg(float(m.bank)))
 	(rig[1] as RefCounted).roll = 0.0
 	_run(rig, 6.0)
@@ -207,7 +220,7 @@ func test_bank_is_held_while_pulling() -> void:
 	var b1: float = rad_to_deg(float(m.bank))
 	Harness.assert_true(b0 > 50.0, "前提:已经压到右坡度(%.0f°)" % b0)
 	Harness.assert_true(absf(b1) > 45.0, "带杆转 3s 坡度还在(%.0f° → %.0f°),没有自动回平" % [b0, b1])
-	Harness.assert_true(_fwd(rig).x > 0.5, "航向大幅右转(fwd.x = %.2f)" % _fwd(rig).x)
+	Harness.assert_true(_rightward(_fwd(rig)) > 0.5, "航向大幅右转(fwd·右 = %.2f)" % _rightward(_fwd(rig)))
 
 
 ## ⑫ 倒飞(坡度过 90°)是推杆维持,不是朝机腹方向拉满过载
@@ -221,3 +234,66 @@ func test_inverted_flight_pushes_instead_of_yanking() -> void:
 	var load: float = float(m.get_debug_snapshot().load_factor)
 	Harness.assert_true(absf(rad_to_deg(float(m.bank))) > 120.0, "前提:还在倒飞一侧(%.0f°)" % rad_to_deg(float(m.bank)))
 	Harness.assert_true(load < -0.3 and load > -3.5, "倒飞时过载是负的(推杆),量级 1~3G(实际 %.2fG)" % load)
+
+
+## ⑬ 真实世界的左右(2026-12-20 用户指出按 D 实际向左滚)。以前整套按"机体 +X 是右翼"来判,而 +X 其实是左翼:
+##    这些断言当年都是绿的,画面上却是反的。roll 为正 → 右翼下沉、坡度为正;roll 为负 → 左翼下沉。
+func test_roll_right_lowers_the_right_wing_and_roll_left_the_left_wing() -> void:
+	var rig := _cruise()
+	(rig[1] as RefCounted).roll = 1.0
+	_run(rig, 0.3)
+	Harness.assert_true(_right_wing(rig).y < -0.3, "roll=+1 0.3s:右翼矢量朝下(y = %.2f)" % _right_wing(rig).y)
+	Harness.assert_true(_up(rig).x < -0.3, "roll=+1 0.3s:机背转向右翼一侧(−X)(up.x = %.2f)" % _up(rig).x)
+	Harness.assert_true(float((rig[0] as RefCounted).bank) > 0.0, "roll=+1:坡度为正(右坡度)")
+	var left := _cruise()
+	(left[1] as RefCounted).roll = -1.0
+	_run(left, 0.3)
+	Harness.assert_true(_right_wing(left).y > 0.3, "roll=−1 0.3s:右翼朝上 = 左翼下沉(y = %.2f)" % _right_wing(left).y)
+	Harness.assert_true(float((left[0] as RefCounted).bank) < 0.0, "roll=−1:坡度为负(左坡度)")
+	_run(left, 1.0)                                              # 松手:飞行计算机顺着坡度缓缓转
+	Harness.assert_true(_rightward(_fwd(left)) < -0.01, "左坡度松手:向左转(fwd·右 = %.3f)" % _rightward(_fwd(left)))
+
+
+## ⑭ 转向通道 / 偏航为正 = 向右(AI 和鼠标操纵走这两条;以前也是反的:右舵往左偏)
+func test_turn_and_yaw_positive_steer_right() -> void:
+	var rig := _cruise()
+	(rig[1] as RefCounted).yaw = 1.0
+	_run(rig, 1.0)
+	Harness.assert_true(_rightward(_fwd(rig)) > 0.005, "yaw=+1 1s:机头偏向右(fwd·右 = %.3f)" % _rightward(_fwd(rig)))
+	var neg := _cruise()
+	(neg[1] as RefCounted).yaw = -1.0
+	_run(neg, 1.0)
+	Harness.assert_true(_rightward(_fwd(neg)) < -0.005, "yaw=−1 1s:机头偏向左(fwd·右 = %.3f)" % _rightward(_fwd(neg)))
+	var turn := _cruise()
+	(turn[1] as RefCounted).turn = -1.0
+	_run(turn, 2.0)
+	Harness.assert_true(_rightward(_fwd(turn)) < -0.3, "turn=−1 2s:向左转(fwd·右 = %.2f)" % _rightward(_fwd(turn)))
+	Harness.assert_true(float((turn[0] as RefCounted).bank) < 0.0, "turn=−1:左坡度")
+
+
+## ⑮ 太空里同一套符号(RCS):roll 为正右翼下沉,yaw / turn 为正机头偏向右。
+##    (太空层的 RCS 每步从零起算再插值,有效角速度只有目标值的约 8%:横滚约 0.18 rad/s、偏航约 0.04 rad/s,
+##     所以这里转 1.5s 才看得清。那是太空层原有的调校,这次只改了符号。)func test_space_rcs_uses_the_same_left_right_signs() -> void:
+	var m = FlightModel.new()
+	m.state.position = Vector3(0, 36000000.0, 0)      # 同步轨道高度:动压为 0,只有 RCS
+	m.state.velocity = Vector3(0, 0, 3079.0)
+	var ci = ControlInputs.new()
+	ci.roll = 1.0
+	for i in 90:
+		m.step(ci, DT)
+	var wing: Vector3 = (m.state.basis as Basis) * RIGHT0
+	Harness.assert_true(wing.y < -0.1, "太空 roll=+1 1.5s:右翼朝下(y = %.2f)" % wing.y)
+	for setting in [["yaw", 1.0, true], ["yaw", -1.0, false], ["turn", 1.0, true]]:
+		var n = FlightModel.new()
+		n.state.position = Vector3(0, 36000000.0, 0)
+		n.state.velocity = Vector3(0, 0, 3079.0)
+		var c = ControlInputs.new()
+		c.set(setting[0], setting[1])
+		for i in 90:
+			n.step(c, DT)
+		var f: Vector3 = (n.state.basis as Basis) * Vector3(0.0, 0.0, 1.0)
+		var rw := f.dot(RIGHT0)
+		if setting[2]:
+			Harness.assert_true(rw > 0.03, "太空 %s=+1 1.5s:机头偏向右(f·右 = %.3f)" % [setting[0], rw])
+		else:
+			Harness.assert_true(rw < -0.03, "太空 %s=−1 1.5s:机头偏向左(f·右 = %.3f)" % [setting[0], rw])

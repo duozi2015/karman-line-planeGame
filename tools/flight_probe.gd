@@ -154,13 +154,15 @@ func _roll() -> void:
 	(rig["ci"] as RefCounted).roll = 1.0
 	_run(rig, 0.25)
 	var b_rel: float = rad_to_deg(float((rig["m"] as RefCounted).bank))
+	# 方向核对:右翼矢量 = −basis.x,它的 y 为负 = 右翼下沉(以前按 D 实际是左翼下沉)
+	var wing_y: float = (((rig["m"] as RefCounted).state.basis as Basis) * Vector3(-1.0, 0.0, 0.0)).y
 	(rig["ci"] as RefCounted).roll = 0.0
 	var t10 := -1.0
 	for i in int(8.0 / DT):
 		(rig["m"] as RefCounted).step(rig["ci"], DT)
 		if t10 < 0.0 and absf(rad_to_deg(float((rig["m"] as RefCounted).bank))) < 10.0:
 			t10 = float(i) * DT
-	print("   D 按住 0.25s 压到 %.0f° 坡度 · 松手(不带杆)%.1fs 回到 10° 以内" % [b_rel, t10])
+	print("   D 按住 0.25s 压到 %.0f° 坡度(右翼矢量 y = %+.2f,负 = 右翼下沉) · 松手(不带杆)%.1fs 回到 10° 以内" % [b_rel, wing_y, t10])
 	rig = _cruise(250.0, 1.0)
 	(rig["ci"] as RefCounted).roll = 1.0
 	_run(rig, 0.32)

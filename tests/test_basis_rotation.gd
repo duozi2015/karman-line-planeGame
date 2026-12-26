@@ -2,6 +2,7 @@
 ## 姿态积分坐标系判别测试。
 ## 关键：拉杆（绕机体横轴）必须在机体系内生效——
 ## 右滚 90° 后拉杆应让机头水平向右转，而不是世界系里直接爬升。
+## 右手系:机体 +Z 机头、+Y 朝上,右翼在 −X —— "右"是世界的 −X,不是 +X(2026-12-20 更正)。
 
 extends RefCounted
 
@@ -20,11 +21,11 @@ func test_pull_from_level_goes_up() -> void:
 
 func test_right_bank_then_pull_turns_not_climbs() -> void:
 	var b := Basis.IDENTITY
-	b = b * Basis(Vector3(0, 0, 1), -PI / 2.0)  # 右滚 90°（body up → 世界+X）
-	Harness.assert_vec_almost_eq(b * Vector3(0, 1, 0), Vector3(1, 0, 0), 1e-3, "右滚后 body up 指向 +X")
+	b = b * Basis(Vector3(0, 0, 1), PI / 2.0)   # 右滚 90°:绕机头正转,"上 → 右"(机背转向世界的 −X)
+	Harness.assert_vec_almost_eq(b * Vector3(0, 1, 0), Vector3(-1, 0, 0), 1e-3, "右滚后机背指向世界的右方(−X)")
 	# 拉杆：绕机体横轴 +X 负向（抬头）
 	b = b * Basis(Vector3(1, 0, 0), -0.3)
 	var fwd: Vector3 = b * FWD
-	# 正确物理：机头应水平向右转（fwd.x>0），且不直接爬升（fwd.y 应≈0）
-	Harness.assert_true(fwd.x > 0.1, "右滚拉杆应向右转 fwd.x, got %.3f" % fwd.x)
+	# 正确物理:机头应水平向右转(右是 −X,所以 fwd.x < 0),且不直接爬升(fwd.y 应≈0)
+	Harness.assert_true(fwd.x < -0.1, "右滚拉杆应向右转(fwd.x < 0), got %.3f" % fwd.x)
 	Harness.assert_true(fwd.y < 0.05, "右滚拉杆不应爬升 fwd.y, got %.3f" % fwd.y)

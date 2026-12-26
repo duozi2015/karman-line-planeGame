@@ -198,7 +198,7 @@ func _process(_delta: float) -> bool:
 	if _f == 8 and (_cam.x != INF or _look.x != INF):
 		if _look.x != INF:
 			var d: Vector3 = _look - (_world.get_node("Player") as Node3D).get_master_position()
-			_cam = Vector2(rad_to_deg(atan2(d.x, d.z)), rad_to_deg(asin(d.y / d.length())))
+			_cam = Vector2(rad_to_deg(atan2(-d.x, d.z)), rad_to_deg(asin(d.y / d.length())))    # 右是 −X,和 --cam 的"正值向右"一致
 		_place_free_cam()
 	if _f == 40 and _back > 0.0:
 		var tb := _world.get_node_or_null("Player")
@@ -366,7 +366,7 @@ func _place_free_cam() -> void:
 	var player := _world.get_node_or_null("Player") as Node3D
 	if player == null:
 		return
-	var b := Basis.from_euler(Vector3(deg_to_rad(_cam.y), PI + deg_to_rad(_cam.x), 0.0))
+	var b := Basis.from_euler(Vector3(deg_to_rad(_cam.y), PI - deg_to_rad(_cam.x), 0.0))
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.global_transform = Transform3D(b, player.global_position + b * Vector3(12.0, 5.0, 24.0))
@@ -382,7 +382,7 @@ func _follow_free_cam() -> void:
 	var player := _world.get_node_or_null("Player") as Node3D
 	if player == null:
 		return
-	var b := Basis.from_euler(Vector3(deg_to_rad(_cam.y), PI + deg_to_rad(_cam.x), 0.0))
+	var b := Basis.from_euler(Vector3(deg_to_rad(_cam.y), PI - deg_to_rad(_cam.x), 0.0))
 	_free_cam.global_transform = Transform3D(b, player.global_position + b * Vector3(12.0, 5.0, 24.0))
 	# near/far 按高度配对(远面开大时 near 必须同步抬,否则 float32 视锥退化);大气层内远面罩住地平线
 	# 高度取到地心的距离(不是 position.y:飞到星球背面时 y 为负,远面会被压到 80km,整颗地球被裁掉)

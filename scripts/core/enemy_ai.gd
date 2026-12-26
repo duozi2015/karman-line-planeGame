@@ -91,12 +91,15 @@ func _lead_point(to_target: Vector3, ctx: Dictionary) -> Vector3:
 func _autopilot(self_basis: Basis, desired_dir: Vector3) -> RefCounted:
 	var ci = ControlInputs.new()
 	var local := self_basis.inverse() * desired_dir.normalized()
+	# 机体是右手系(+Z 机头、+Y 上):local.x 是沿机体 +X 的分量,那是左翼一侧 —— 右 = −local.x。
+	# turn / yaw 为正 = 向右(2026-12-20 修了整套左右的镜像;以前按 local.x 给正号,等于朝目标反一侧转)
+	var right := -local.x
 	if local.z < 0.0:
-		# 目标/期望在正后方：带着坡度拉杆掉头
+		# 目标/期望在正后方：朝着它所在的那一侧压坡度拉杆掉头
 		ci.pitch = 1.0
-		ci.turn = 1.0 if local.x >= 0.0 else -1.0
+		ci.turn = 1.0 if right >= 0.0 else -1.0
 		return ci
 	ci.pitch = clampf(local.y, -1.0, 1.0)
-	ci.turn = clampf(local.x, -1.0, 1.0)          # 压坡度转向
-	ci.yaw = clampf(local.x * 0.35, -1.0, 1.0)    # 方向舵只做小幅修正
+	ci.turn = clampf(right, -1.0, 1.0)          # 压坡度转向
+	ci.yaw = clampf(right * 0.35, -1.0, 1.0)    # 方向舵只做小幅修正
 	return ci

@@ -10,6 +10,7 @@ extends CanvasLayer
 
 const ScoreScript = preload("res://scripts/core/score.gd")
 const ADIScript = preload("res://scripts/core/adi.gd")
+const RadarLogic = preload("res://scripts/hud/radar_logic.gd")
 const OrbitS = preload("res://scripts/core/orbit.gd")
 const FlareVisualScript = preload("res://scripts/fx/flare_visual.gd")
 const Threat = preload("res://scripts/combat/threat.gd")
@@ -366,19 +367,16 @@ func _draw_radar() -> void:
 	var r := minf(c.x, c.y) - 4.0
 	_radar.draw_arc(c, r, 0, TAU, 40, GLASS_LINE, 1.0)
 	_radar.draw_arc(c, r * 0.5, 0, TAU, 32, Color(GLASS_LINE.r, GLASS_LINE.g, GLASS_LINE.b, 0.5), 1.0)
-	# 本机朝上:把世界相对位置绕玩家航向旋转
+	# 本机朝上、右在右。(以前是镜像的:右翼一侧的目标画在左边,正前方的画在下方)
 	var fwd: Vector3 = _player.global_basis.z
-	var ang := atan2(fwd.x, fwd.z)
 	for e in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(e) or (e.has_method("is_dead") and e.is_dead()):
 			continue
 		var rel: Vector3 = e.global_position - _player.global_position
-		var rx := rel.x * cos(-ang) - rel.z * sin(-ang)
-		var rz := rel.x * sin(-ang) + rel.z * cos(-ang)
-		var d := Vector2(rx, rz).length()
-		if d > 4500.0:
+		var b: Vector2 = RadarLogic.project(rel, fwd, RadarLogic.RANGE_M)
+		if not b.is_finite():
 			continue
-		var p := c + Vector2(rx, rz).normalized() * (d / 4500.0) * r
+		var p := c + Vector2(b.x, -b.y) * r          # 小图坐标 y 向上,屏幕 y 向下
 		var col := AMBER if (e == _weapons.get_target() if _weapons != null else false) else ICE_DIM
 		_radar.draw_circle(p, 3.0, col)
 	# 本机点
@@ -424,7 +422,7 @@ func _process(delta: float) -> void:
 	_set_text(_ias, "%d KT" % int(snap.get("ias_ms", 0.0) * 1.94384))
 	_set_text(_alt, "%d FT" % int(snap.get("altitude_m", 0.0) * 3.28084))
 	var fwd: Vector3 = _player.global_basis.z
-	_set_text(_hdg, "HDG %03d" % int(wrapf(rad_to_deg(atan2(fwd.x, fwd.z)), 0.0, 360.0)))
+	_set_text(_hdg, "HDG %03d" % int(RadarLogic.heading_deg(fwd)))
 	_set_text(_gforce, "%.1f G" % snap.get("load_factor", 1.0))
 	_set_text(_score_lb, _score.banner())
 	var st: Dictionary = _weapons.get_state() if _weapons != null else {}
@@ -468,11 +466,13 @@ func _draw_adi() -> void:
 	var fwd: Vector3 = _player.global_basis.z
 	var up := Vector3.UP
 	var pitch := rad_to_deg(asin(clampf(fwd.dot(up), -1, 1)))
-	var right: Vector3 = _player.global_basis.x
+	# 右翼矢量 = −basis.x(机体是右手系:+Z 机头、+Y 朝上,右翼在 −X;以前把 +X 当成了右翼)
+	var right: Vector3 = -_player.global_basis.x
 	var flat_f := Vector3(fwd.x, 0, fwd.z).normalized()
 	var flat_r := Vector3(right.x, 0, right.z).normalized()
-	# 滚转:右翼矢量相对水平面的倾角(右翼低 → roll+)
-	var roll := -rad_to_deg(asin(clampf(right.dot(up), -1.0, 1.0)))
+	# 这里的 roll 是姿态球内容的屏幕旋转角(顺时针为正):右坡度时看到的地平线是逆时针的("/"),
+	# 所以 roll = asin(右翼·上) 在右坡度为负。数值和以前的写法完全一样,只是不再依赖"+X 是右翼"。
+	var roll := rad_to_deg(asin(clampf(right.dot(up), -1.0, 1.0)))
 	var L: Dictionary = ADIScript.layout(pitch, roll, r)
 	# 外壳
 	_adi.draw_arc(c, r + 4, 0, TAU, 48, GLASS_LINE, 2.0)

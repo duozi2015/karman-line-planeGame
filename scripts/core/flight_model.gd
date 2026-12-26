@@ -12,7 +12,10 @@
 ## 太空（动压不够）：沿用火箭爬升 / RCS 角速度指令 / 惯性阻尼 / 冲刺。两段按动压连续混合。
 ## 过卡门线不能有断裂，所以太空那一层的阈值和系数一条都没动。
 ##
-## 坐标约定（机体系）：+Z=机头前、+X=右翼、+Y=升力方向。
+## 坐标约定（机体系，右手系）：+Z=机头前、+Y=升力方向、**+X 是左翼**，右翼在 −X（右 = 前 × 上）。
+## 输入符号：roll / turn / yaw 为正 = 向右；坡度 bank 为正 = 右坡度（右翼低、机背朝右）。
+## （2026-12-20 用户指出按 A/D 横滚方向是反的：以前这里写着"+X=右翼"，整套左右是镜像的 —— 按 D 实际向左滚、
+##   右舵往左偏。单测当年也是按镜像的约定写的，所以一直是绿的；现在判左右一律用真实世界的右翼向量。）
 ## 注：state/inputs 保持非类型化，因 FlightState/ControlInputs 为
 ##     class_name 但无头下类缓存未注册，类型化访问会被静态检查拒绝。
 
@@ -72,7 +75,7 @@ var ab_fuel := 1.0             # 加力能量 0..1
 var ab_on := false             # 加力真的点着了（按键按下且有油）
 var load_factor := 1.0         # 沿机体升力方向的过载（1 = 平飞）
 var turn_rate := 0.0           # 航迹转向率 rad/s
-var bank := 0.0                # 当前坡度 rad（右坡度为正）
+var bank := 0.0                # 当前坡度 rad（右坡度为正：右翼低、机背朝右翼一侧）
 
 var _manual_bank := 0.0        # 松开横滚那一刻的坡度 = 保持目标(杆也松开时才缓慢回平)
 var _n_turn_s := 1.0            # 维持坡度所需过载的平滑值
@@ -185,7 +188,7 @@ func step(inputs, dt: float) -> void:
 	if up_p.length_squared() < 1.0e-6:
 		up_p = st.basis.y - fwd_p * fwd_p.dot(st.basis.y)       # 正好垂直俯冲 / 爬升：拿机体 up 当参考
 	up_p = up_p.normalized()
-	var right_p: Vector3 = up_p.cross(fwd_p)
+	var right_p: Vector3 = fwd_p.cross(up_p)       # 右 = 前 × 上(右手系)。以前写成 上 × 前,那其实是左
 	var up_b: Vector3 = st.basis.y - fwd_p * fwd_p.dot(st.basis.y)
 	if up_b.length_squared() < 1.0e-6:
 		up_b = up_p
@@ -211,9 +214,10 @@ func step(inputs, dt: float) -> void:
 		var roll_lim: float = deg_to_rad(float(stats.get("roll_rate_deg")))
 		roll_step = clampf(wrapf(bank_cmd - bank, -PI, PI) * K_BANK, -roll_lim, roll_lim) * auth * dt
 	if absf(roll_step) > 0.0:
-		# 绕航迹轴滚转。绕 +Z 正转是"上 → 左"，所以右坡度（上 → 右）要转负角
-		st.basis = Basis(fwd_p, -roll_step) * st.basis
-		up_b = up_b.rotated(fwd_p, -roll_step)
+		# 绕航迹轴滚转。右手系里绕机头正转是"上 → 右"(+Y 转向 −X),所以正的 roll_step 就是右滚、右坡度增大。
+		# (以前取负角:那是把 +X 当成右翼的结果,按 D 实际向左滚)
+		st.basis = Basis(fwd_p, roll_step) * st.basis
+		up_b = up_b.rotated(fwd_p, roll_step)
 		bank = atan2(up_b.dot(right_p), up_b.dot(up_p))
 
 	# —— 过载指令：维持当前坡度(不掉高、不侧滑)所需的过载 1/cos(坡度) + 拉杆 / 推杆。升力沿机体"上" ——
@@ -255,13 +259,13 @@ func step(inputs, dt: float) -> void:
 
 	# —— 机头跟随：领先航迹一个迎角，方向舵给一点侧滑；角速度有上限，所以姿态过渡是平滑的 ——
 	var alpha: float = minf(deg_to_rad(1.2 + 0.9 * maxf(n_cmd, 0.0)), deg_to_rad(14.0)) * air_w
-	var beta: float = deg_to_rad(6.0) * _in_yaw * air_w
+	var beta: float = deg_to_rad(6.0) * _in_yaw * air_w      # 侧滑角:正舵 = 机头偏向右
 	_alpha = alpha
 	_beta = beta
 	load_factor = n_cmd
 	st.angular_velocity = Vector3.ZERO
 	if air_w > 0.0:
-		var right_b: Vector3 = up_b.cross(fwd_new)
+		var right_b: Vector3 = fwd_new.cross(up_b)     # 右 = 前 × 上
 		var zb: Vector3 = (fwd_new + up_b * tan(alpha) + right_b * tan(beta)).normalized()
 		var xb: Vector3 = up_b.cross(zb).normalized()
 		var target: Basis = Basis(xb, zb.cross(xb), zb)
@@ -276,7 +280,7 @@ func step(inputs, dt: float) -> void:
 				axis = axis.normalized()
 				st.basis = st.basis * Basis(axis, ang_step)     # 右乘 = 机体系积分
 				st.angular_velocity = axis * (ang_step / dt)
-		st.angular_velocity.z -= roll_step / dt                # 右坡度 = 绕机头轴负转(右翼下沉)
+		st.angular_velocity.z += roll_step / dt                # 绕机头轴正转 = 右滚(右翼下沉),和上面 basis 的转动一致
 	st.normalize_basis()
 
 	# —— 真空 RCS：动压不足时飞控直接指令角速度（符号与大气层一致），随动压连续淡出 ——
@@ -284,8 +288,8 @@ func step(inputs, dt: float) -> void:
 	if rcs_auth > 0.0:
 		var target_w := Vector3(
 			-_in_pitch * 1.1,              # 拉杆抬头
-			(_in_yaw + _in_turn) * 0.5,    # 太空里没有升力,转向杆当偏航用
-			-roll_in * 2.2                 # 右滚
+			-(_in_yaw + _in_turn) * 0.5,   # 太空里没有升力,转向杆当偏航用。绕机体 +Y 正转是机头偏向 +X(左),所以取负
+			roll_in * 2.2,                 # 绕机头正转 = 右滚
 		) * rcs_auth
 		st.angular_velocity = st.angular_velocity.lerp(target_w, 1.0 - exp(-dt * 5.0))
 		var dv: Vector3 = st.angular_velocity * dt
