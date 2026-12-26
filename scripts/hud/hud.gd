@@ -1,6 +1,7 @@
 # res://scripts/hud/hud.gd
 ## T10 玻璃 HUD v1(design.md §7 画风):冰蓝=状态 · 琥珀=警告 · 红=威胁。
-##   左下:IAS 大数字 + 油门条 + 加力标签 | 右下:ALT/HDG/G + 雷达小图
+##   左下:IAS 大数字 + 油门条 + 加力标签,右侧是导弹弹种面板(当前弹种 / 备弹 / 其余弹种;2026-12-26 导弹分型)
+##   右下:ALT/HDG/G + 雷达小图
 ##   左上:评分与余弹 | 顶部中央:STALL/LOCK/MISSILE 告警 | 中央:大空心圆(状态色,见 reticle_logic.gd)/目标框
 ##   "被锁定 / 导弹来袭"只从 combat/threat.gd 读(以前读的是敌机的 missile_incoming,方向反了)
 ##   底部:无线电文本行
@@ -16,8 +17,16 @@ const OrbitS = preload("res://scripts/core/orbit.gd")
 const FlareVisualScript = preload("res://scripts/fx/flare_visual.gd")
 const Threat = preload("res://scripts/combat/threat.gd")
 const ReticleLogic = preload("res://scripts/hud/reticle_logic.gd")
+const MissileDefs = preload("res://scripts/core/missile_defs.gd")
 
 const RETICLE_R := 64.0           # 中央圆环半径(720p 基准,直径 128;按分辨率等比缩放)
+
+# 左下角导弹弹种面板(像素,和其余面板一样不随分辨率缩放;版式重做在 M3)
+const MSL_PANEL_X := 226.0        # 紧挨速度面板(26 + 190)右边留 10px
+const MSL_PANEL_W := 270.0        # 右边到 496:不压到底部中央的无线电面板(从 500 起)
+const MSL_PANEL_H := 96.0         # 和速度面板同高
+const MSL_BG := Color(0.03, 0.06, 0.11, 0.58)   # 比其余面板更暗:小字压在明亮的地形 / 云上也要读得出
+const MSL_MARGIN := 26.0
 
 const ICE := Color(0.624, 0.847, 1.0)          # #9fd8ff
 const ICE_DIM := Color(0.624, 0.847, 1.0, 0.6)
@@ -54,6 +63,7 @@ var _adi: Control          # 姿态球(底部中央)
 var _alt_tape: Control     # 左高度带
 var _spd_tape: Control     # 右速度带
 var _region_lb: Label      # 区段/马赫
+var _msl: Control          # 左下角导弹弹种面板
 var _hit_t := 0.0
 var _hit_big := false
 var _radio_t := 0.0
@@ -74,6 +84,9 @@ func _ready() -> void:
 		_weapons.target_killed.connect(_on_target_killed)
 		_weapons.fired_missile.connect(_on_missile)
 		_weapons.flare_deployed.connect(_on_flare)
+		if _weapons.has_signal("missile_selected"):
+			_weapons.missile_selected.connect(_on_missile_selected)
+			_weapons.missile_guidance_lost.connect(_on_guidance_lost)
 	_build_ui()
 
 
@@ -96,9 +109,22 @@ func _on_target_killed(node: Node) -> void:
 	_reticle.queue_redraw()
 
 
-func _on_missile(_node: Node) -> void:
+## msl = 发射的弹种。发射后不用管的(红外)是 FOX 2;ATM-02N 要保持锁定到命中(FOX 1 · HOLD LOCK)
+func _on_missile(_node: Node, msl: String) -> void:
 	_score.register_missile()
-	get_tree().call_group("radio", "say", "FOX 2")
+	if bool(MissileDefs.get_def(msl).get("keep_lock", false)):
+		get_tree().call_group("radio", "say", "FOX 1 - HOLD LOCK")
+	else:
+		get_tree().call_group("radio", "say", "FOX 2")
+
+
+func _on_missile_selected(msl: String) -> void:
+	get_tree().call_group("radio", "say", "MSL " + msl)
+
+
+## 需要保持锁定的导弹出了锁定范围:打断播报(之后它只直飞,不会再接上)
+func _on_guidance_lost(_msl_name: String) -> void:
+	get_tree().call_group("radio", "say", "GUIDANCE LOST", true)
 
 
 ## T11:干扰弹视觉(核心诱饵逻辑在 WeaponSystem,这里只做表现)
@@ -157,6 +183,12 @@ func _panel(pos_anchor: int, offset: Vector2, min_size: Vector2) -> PanelContain
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", _glass())
 	p.set_anchors_preset(pos_anchor)
+	# 锚在下边的面板向上生长、锚在右边的向左生长。以前一律向右下生长:左下 / 右下两个面板的位置只留了 26px 边距,
+	# 面板本体整个长到屏幕外(左下角的速度面板只露出顶上一截,右下角的高度 / 航向面板完全看不见)
+	if pos_anchor == Control.PRESET_BOTTOM_LEFT or pos_anchor == Control.PRESET_BOTTOM_RIGHT:
+		p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	if pos_anchor == Control.PRESET_BOTTOM_RIGHT:
+		p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	p.position = offset
 	p.custom_minimum_size = min_size
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -200,6 +232,19 @@ func _build_ui() -> void:
 	_thr_bg.add_child(_thr_bar)
 	_afb_tag = _label(thr_row, 11, AMBER, F_MONO)
 	_afb_tag.text = ""
+	# 左下、速度面板右侧:导弹弹种面板(P 键切换的当前弹种)
+	_msl = Control.new()
+	_msl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_msl.draw.connect(_draw_missiles)
+	root.add_child(_msl)
+	_msl.anchor_left = 0.0
+	_msl.anchor_right = 0.0
+	_msl.anchor_top = 1.0
+	_msl.anchor_bottom = 1.0
+	_msl.offset_left = MSL_PANEL_X
+	_msl.offset_right = MSL_PANEL_X + MSL_PANEL_W
+	_msl.offset_top = -MSL_MARGIN - MSL_PANEL_H
+	_msl.offset_bottom = -MSL_MARGIN
 	# 右下:高度/航向/G
 	var p_nav := _panel(Control.PRESET_BOTTOM_RIGHT, Vector2(-26, -26), Vector2(200, 110))
 	var v2 := VBoxContainer.new()
@@ -422,6 +467,61 @@ func _draw_radar() -> void:
 	_radar.draw_circle(c, 3.0, Color.WHITE)
 
 
+## 左下角导弹弹种面板:大字是当前弹种,右边一格一发(实心 = 还在,空心 = 打掉了),下面一行是定位 / 射程 / 锁定锥,
+## 再下面是按 P 能换到的其余弹种和它们的余量。在途的 ATM-02N 在最下面提示"保持锁定 / 引导已丢失"。
+## 备弹用实心 / 空心区分而不只靠颜色;当前弹种用亮色 + 白字,其余的压暗。
+func _draw_missiles() -> void:
+	var bg := _glass()
+	bg.bg_color = MSL_BG
+	_msl.draw_style_box(bg, Rect2(Vector2.ZERO, _msl.size))
+	var st: Dictionary = _weapons.get_state() if _weapons != null else {}
+	var rows: Array = st.get("missile_rows", [])
+	var x := 14.0
+	var cur: Dictionary = {}
+	for r in rows:
+		if bool(r["current"]):
+			cur = r
+	var lost := false
+	var guiding := false
+	for f in st.get("msl_inflight", []):
+		if bool(f.get("keep_lock", false)):
+			if bool(f.get("lost", false)):
+				lost = true
+			else:
+				guiding = true
+	if not cur.is_empty():
+		var name: String = str(cur["name"])
+		# 左侧的亮色竖条:这一行是当前弹种
+		_msl.draw_rect(Rect2(0.0, 10.0, 3.0, 26.0), ICE)
+		_msl.draw_string(F_ORBITRON, Vector2(x, 30.0), name, HORIZONTAL_ALIGNMENT_LEFT, 170, 20, Color.WHITE)
+		var maxn := int(cur["max"])
+		var left := int(cur["ammo"])
+		var px: float = _msl.size.x - 14.0 - maxn * 17.0
+		for i in maxn:
+			var rect := Rect2(px + i * 17.0, 13.0, 12.0, 17.0)
+			if i < left:
+				_msl.draw_rect(rect, ICE)
+			else:
+				_msl.draw_rect(rect, ICE_DIM, false, 1.0)
+		# 定位 · 射程 · 锁定锥(· 要保持锁定)
+		var detail: String = "%s  RNG %s  %d deg" % [str(cur["role"]), MissileDefs.range_text(name), int(cur["fov"])]
+		if bool(cur["keep_lock"]):
+			detail += "  HOLD LOCK"
+		_msl.draw_string(F_MONO, Vector2(x, 48.0), detail, HORIZONTAL_ALIGNMENT_LEFT, 244, 12, ICE)
+	var others := ""
+	for r in rows:
+		if not bool(r["current"]):
+			others += "%s x%d   " % [str(r["name"]), int(r["ammo"])]
+	if others == "":
+		others = "NO OTHER TYPE"
+	_msl.draw_string(F_MONO, Vector2(x, 65.0), "P>NEXT  " + others.strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, 244, 12, ICE_DIM)
+	# 在途的、需要保持锁定的导弹:引导中 / 已丢失(丢了就只直飞,不会再接上)
+	if lost:
+		_msl.draw_string(F_MONO, Vector2(x, 83.0), "GUIDANCE LOST", HORIZONTAL_ALIGNMENT_LEFT, 244, 12, RED)
+	elif guiding:
+		_msl.draw_string(F_MONO, Vector2(x, 83.0), "GUIDING - KEEP TARGET IN CONE", HORIZONTAL_ALIGNMENT_LEFT, 244, 12, ICE)
+
+
 # ---------- 每帧更新 ----------
 
 func _set_text(lb: Label, s: String) -> void:
@@ -449,6 +549,8 @@ func _process(delta: float) -> void:
 		_alt_tape.queue_redraw()
 	if _spd_tape != null:
 		_spd_tape.queue_redraw()
+	if _msl != null:
+		_msl.queue_redraw()
 	_hit_t = maxf(_hit_t - delta, 0.0)
 	_radio_t = maxf(_radio_t - delta, 0.0)
 	if _radio_lb != null and _radio_t <= 0.0 and _radio_lb.text != "":
