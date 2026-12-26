@@ -23,6 +23,11 @@ const ANCHOR_GROUPS := ["world_anchor"]
 
 static var instance: Node = null
 
+## 原点挪了:所有"记在内存里的节点坐标"(在途导弹、诱饵点…)都要加上参数 delta(= 旧偏移 − 新偏移)。
+## 节点位置 = master − 偏移,所以偏移一变,同一个东西的节点坐标就跳这么多;自己换算位置的节点(玩家、敌机)
+## 下一步就会归位,但纯逻辑对象里的位置不会 —— 2026-12-26 做太空战时补的(以前在太空里发射的导弹一挪原点就瞬移)。
+signal origin_shifted(delta: Vector3)
+
 var origin_offset := Vector3.ZERO   # 双精度
 var _player: Node = null
 
@@ -42,6 +47,14 @@ static func is_terrain_anchored() -> bool:
 	return instance == null or instance.origin_offset == Vector3.ZERO
 
 
+func _set_offset(new_offset: Vector3) -> void:
+	if new_offset == origin_offset:
+		return
+	var delta: Vector3 = origin_offset - new_offset
+	origin_offset = new_offset
+	origin_shifted.emit(delta)
+
+
 func _process(_d: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		_player = get_tree().get_first_node_in_group("player")
@@ -50,11 +63,11 @@ func _process(_d: float) -> void:
 	var mp: Vector3 = _player.get_master_position()
 	if origin_offset == Vector3.ZERO:
 		if mp.length() > REBASE_DIST:
-			origin_offset = mp                      # 离家:原点跟玩家
+			_set_offset(mp)                         # 离家:原点跟玩家
 	elif mp.length() < REANCHOR_DIST:
-		origin_offset = Vector3.ZERO                # 回家:原点归位到地形坪
+		_set_offset(Vector3.ZERO)                 # 回家:原点归位到地形坪
 	elif (mp - origin_offset).length() > REBASE_DIST:
-		origin_offset = mp                          # 远航中:再次把原点移到玩家
+		_set_offset(mp)                           # 远航中:再次把原点移到玩家
 	# 世界锚定节点(靶机等):位置按 master 坐标解释
 	for g in ANCHOR_GROUPS:
 		for n in get_tree().get_nodes_in_group(g):

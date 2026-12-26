@@ -38,6 +38,9 @@ var damage = DamageModel.new()
 var _throttle := SPAWN_THROTTLE
 var _snapshot: Dictionary = {}
 var _respawn_timer := -1.0
+var _died_in_space := false       # 上一次死在太空里:重生也回太空(以前不管死在哪都回地面 2km)
+var _spawned := false             # 已经出生过:之后再进 _setup_spawn 都是重生(轨道出击模式下也要就地重生)
+var _died_on_structure := false   # 撞轨道设施坠毁:重生回出击出生点(机体停在设施表面,原地重生等于贴着壳面出生)
 var _k_pitch := 0.0                 # 键盘斜坡后的杆量
 var _k_roll := 0.0                  # A/D 横滚
 var _mouse_stick := Vector2.ZERO    # 鼠标虚拟摇杆（弹簧回中）
@@ -148,15 +151,26 @@ func _ensure_input_actions() -> void:
 	var defs := {
 		"pitch_up": KEY_S, "pitch_down": KEY_W,       # 拉杆 = 抬头 = S(与 project.godot 一致)
 		"roll_left": KEY_A, "roll_right": KEY_D,
+		"yaw_left": KEY_Q, "yaw_right": KEY_E,       # 偏航:太空里转头必需(大气层里是小幅方向舵)
 		"throttle_up": KEY_SHIFT, "throttle_down": KEY_CTRL,
 		"brake": KEY_X,
 		# 战斗按键兜底(设计主键:鼠标左键=gun、右键=missile、F=flare)
 		"gun": KEY_SPACE, "missile": KEY_M, "flare": KEY_F,
 	}
+	# 飞行轴(不含机炮 / 导弹这类战斗键)除了手柄映射还必须有键盘键:输入表里的键盘事件被抹掉时在这里补回。
+	# (2026-12-26 加 Q/E 偏航时顺手加固:以前只在 action 完全没有事件时才补,而偏航一直有手柄事件 → 键盘永远补不上)
+	var axes := ["pitch_up", "pitch_down", "roll_left", "roll_right", "yaw_left", "yaw_right",
+			"throttle_up", "throttle_down", "brake"]
 	for action in defs:
 		if not InputMap.has_action(action):
 			InputMap.add_action(action)
-		if InputMap.action_get_events(action).is_empty():
+		var evs := InputMap.action_get_events(action)
+		var has_key := false
+		if action in axes:
+			for ev in evs:
+				if ev is InputEventKey:
+					has_key = true
+		if evs.is_empty() or (action in axes and not has_key):
 			var ev := InputEventKey.new()
 			ev.device = -1
 			ev.keycode = defs[action]
@@ -166,10 +180,13 @@ func _ensure_input_actions() -> void:
 
 func _setup_spawn() -> void:
 	var st = model.state
-	if GameSession.spawn_space:
+	# 回出击出生点的两种情况:首次出生;在太空里撞轨道设施坠毁(机体停在设施表面,原地重生等于贴着壳面出生)。
+	# 被击落不在此列 —— 原地重生,接着打(见下面的 _died_in_space 分支)
+	var back_to_base: bool = not _spawned or (_died_on_structure and _died_in_space)
+	if (GameSession.spawn_space and not _spawned) or (back_to_base and (GameSession.spawn_space or _died_in_space)):
 		# --space:近地轨道出生。机头沿 +Z 与地平线平行,速度取该高度圆轨道切向速度,
-		# 引擎怠速(纯惯性滑行)——重生也回太空,直到回主菜单清除预设。
-		if GameSession.spawn_ring:
+		# 引擎怠速(纯惯性滑行)。从地面爬上太空后撞设施的,没有 --space 预设也回环边出生点
+		if GameSession.spawn_ring or not GameSession.spawn_space:
 			# --space ring:同步轨道大圆环旁,机头正对 0 号枢纽站,沿环以同步轨道速度飞(几何见 orbit_structures.gd)
 			var tf: Transform3D = OrbitStruct.ring_spawn_master()
 			st.position = tf.origin
@@ -180,6 +197,24 @@ func _setup_spawn() -> void:
 			st.position = Vector3(0, alt, 0)
 			st.basis = Basis.IDENTITY
 			st.velocity = Vector3(0, 0, sqrt(OrbitS.GM / (OrbitS.PLANET_R + alt)))
+		_throttle = 0.0
+	elif _died_in_space:
+		# 在太空里被击落(不管是"轨道出击"出生的,还是从地面爬上来的):就地重生 —— 位置、机头、速度都保持
+		# 死亡那一刻的状态,和周围的敌机继续在同一个参考系里(敌机重新锁定要 3 秒,见 _integrate_forces)。
+		# 以前不管死在哪都重生回地面 2km(敌机还在 400km 外的天上,这一仗就断了);
+		# 2026-12-26 第一次做太空重生时只修了"从地面爬上来"那条路:--space ring 下首次出生的分支又跑了一遍,
+		# 玩家被送回环边出生点、敌机留在身后几十公里(真实渲染截图时发现的,无头冒烟当时没测这条路)。
+		# 速度不改:环边出生的速度本来就比当地水平面低 41°(机头正对 2000km 外的枢纽),把它扳到"圆轨道切向"
+		# 会让玩家瞬间相对敌机转出 2km/s,周围的敌机全被甩掉
+		if st.velocity.length_squared() < 100.0 * 100.0:
+			# 速度几乎为零(撞地 / 撞设施那条路会清零速度):补一条该高度的圆轨道速度,沿机头方向的切向分量
+			var up: Vector3 = st.position.normalized()
+			var alt_d: float = maxf(OrbitS.altitude(st.position), OrbitS.KARMAN + 30000.0)
+			var h: Vector3 = st.basis * Vector3(0, 0, 1)
+			h = h - up * h.dot(up)
+			if h.length_squared() < 1.0:
+				h = up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT)
+			st.velocity = h.normalized() * sqrt(OrbitS.GM / (OrbitS.PLANET_R + alt_d))
 		_throttle = 0.0
 	else:
 		st.position = Vector3(0, SPAWN_ALT, 0)
@@ -192,6 +227,7 @@ func _setup_spawn() -> void:
 	global_transform = Transform3D(st.basis, OriginRigS.to_local(st.position))
 	linear_velocity = st.velocity
 	visible = true                        # 死亡期间机体是隐藏的
+	_spawned = true
 
 
 func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
@@ -202,6 +238,10 @@ func _integrate_forces(s: PhysicsDirectBodyState3D) -> void:
 			_setup_spawn()
 			damage.heal(999.0)
 			_respawn_timer = -1.0
+			# 重生后的 3 秒宽限:敌机重新锁定、重新开火都要从头来
+			for e in get_tree().get_nodes_in_group("enemies"):
+				if is_instance_valid(e) and e.has_method("reset_combat"):
+					e.reset_combat()
 		s.linear_velocity = Vector3.ZERO
 		s.angular_velocity = Vector3.ZERO
 		return
@@ -303,6 +343,11 @@ func is_dead() -> bool:
 ## 以前 crashed 信号没有任何监听者,死亡的两秒里画面上还停着一架完好的飞机,然后悄悄出现在出生点。
 ## 坐标用节点系(浮动原点下不等于 master 坐标);爆炸特效内部的相机震动走 "cam" 分组,相机重做(M2)时接上
 func _die() -> void:
+	_died_in_space = model.in_space()
+	# 刚刚才撞上设施(100ms 内)就是撞设施坠毁。设施撞击只按法向闭合速度掉血,走的是 take_damage,
+	# 这里靠 last_impact 的时间戳把它和"被击落"分开
+	_died_on_structure = not last_impact.is_empty() \
+			and Time.get_ticks_msec() - int(last_impact.get("time", 0)) < 100
 	Explosion.spawn(get_tree().root, global_position, true)
 	visible = false
 

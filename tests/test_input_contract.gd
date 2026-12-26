@@ -20,6 +20,8 @@ func test_flight_keys_match_the_documented_scheme() -> void:
 	Harness.assert_eq(_physical_key("roll_right"), KEY_D, "D = 向右横滚")
 	Harness.assert_eq(_physical_key("roll_left"), KEY_A, "A = 向左横滚")
 	Harness.assert_eq(_physical_key("brake"), KEY_X, "X = 减速板")
+	Harness.assert_eq(_physical_key("yaw_left"), KEY_Q, "Q = 左偏航(太空里转头用)")
+	Harness.assert_eq(_physical_key("yaw_right"), KEY_E, "E = 右偏航")
 	Harness.assert_eq(_physical_key("afterburner"), KEY_SPACE, "空格 = 加力")
 
 
