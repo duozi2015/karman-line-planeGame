@@ -31,6 +31,7 @@ var _phase := 0
 var _t := 0                       # 当前阶段内的物理帧
 var _done := false
 var _v := {}                      # 跨阶段记下的观测值
+var _bad := 0                     # 没过的检查项数:只要有一条,最后就不打印 PASS
 
 
 func _hp() -> float:
@@ -45,6 +46,7 @@ func _check(ok: bool, what: String) -> void:
 	if ok:
 		print("SMOKE:   ok  %s" % what)
 	else:
+		_bad += 1                   # 只打印不计数的活:检查没过也照样走到 PASS。2026-12-26 补上
 		printerr("SMOKE FAIL: %s" % what)
 
 
@@ -345,6 +347,7 @@ func _process(_delta: float) -> bool:
 			if not bool(_v.get("g_killed", false)):
 				_v["g_killed"] = true
 				_check(bool(_player.model.in_space()), "G 从地面(没带 --space)来到 300km 轨道:算在太空")
+				_check(str((_weapons.call("get_state") as Dictionary).get("missile")) == "SPA-01N", "G 从大气层爬上太空:弹种自动从 ATM 系列换成 SPA-01N")
 				var list6: Array = _enemies()
 				var d6 := INF
 				for e in list6:
@@ -417,8 +420,32 @@ func _process(_delta: float) -> bool:
 			var nose: Vector3 = (_player.model.state.basis * Vector3(0, 0, 1)).normalized()
 			_check(v.distance_to(v0) < 60.0, "I 重生后速度和死亡那一刻一样、机头朝向不变(速度 %.0fm/s,原来 %.0fm/s;机头和航向的夹角 %.0f°,原来 60°)" % [v.length(), v0.length(), rad_to_deg(nose.angle_to(v.normalized()))])
 			_check(_hp() >= 100.0 and _player.visible, "I 重生:满血、机体重新显示")
-			print("SMOKE: PASS (space combat)")
-			_done = true
-			quit(0)
-			return true
+			_next()
+
+		9:
+			# ———— J:P 键在太空里切换弹种(导弹分型,2026-12-26)————
+			var st: Dictionary = _weapons.call("get_state")
+			if _t == 1:
+				_check(str(st.get("missile")) == "SPA-01N", "J 太空里默认弹种是 SPA-01N(本战场共 %d 枚)" % int(st.get("missiles", 0)))
+				var names: Array = []
+				for r in st.get("missile_rows", []):
+					names.append(str(r["name"]))
+				_check(names == ["SPA-01N", "SPA-01P"], "J 太空里只有 SPA 系列(%s);ATM 系列带不上天" % str(names))
+				Input.action_press("missile_next")
+			elif _t == 2:
+				Input.action_release("missile_next")
+			elif _t == 6:
+				_check(str(st.get("missile")) == "SPA-01P", "J 按一次 P:SPA-01N → SPA-01P")
+				Input.action_press("missile_next")
+			elif _t == 7:
+				Input.action_release("missile_next")
+			elif _t == 11:
+				_check(str(st.get("missile")) == "SPA-01N", "J 再按一次 P:SPA-01P → SPA-01N(循环)")
+				if _bad > 0:
+					_fail("有 %d 条检查没过" % _bad)
+					return true
+				print("SMOKE: PASS (space combat)")
+				_done = true
+				quit(0)
+			return false
 	return false
