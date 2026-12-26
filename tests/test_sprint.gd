@@ -73,7 +73,34 @@ func test_cancel_sprint_stops_the_brake() -> void:
 	for i in 60:
 		m.step(ci, DT)
 	ci.afterburner = false
-	m.cancel_sprint()                            # 重生 / 瞬移:速度是被摆出来的
+	# 重生 / 瞬移:位置和速度都是被摆出来的,不能被冲刺的回刹拉走。
+	# 游戏里 cancel_sprint() 总是和瞬移一起出现,所以这里照真实顺序:先摆位置和速度,再取消,再推进
+	m.state.position = Vector3(0, 36000000.0, 1000000.0)
+	m.state.velocity = Vector3(0, 0, BASE * 2.0)   # 摆出来的新速度(比冲刺结束时的还快)
+	m.cancel_sprint()
+	var worst := 0.0
+	var prev: Vector3 = m.state.velocity
 	for i in 30:
 		m.step(ci, DT)
-	Harness.assert_true(absf(m.state.velocity.z - (BASE + 2000.0)) < 60.0, "取消后不回刹,速度保持(%.1f)" % m.state.velocity.z)
+		worst = maxf(worst, prev.distance_to(m.state.velocity))
+		prev = m.state.velocity
+	Harness.assert_true(absf(m.state.velocity.z - BASE * 2.0) < 60.0, "瞬移后不回刹,速度保持(%.1f)" % m.state.velocity.z)
+	Harness.assert_true(not m.sprint_brake, "瞬移后不在回刹")
+	Harness.assert_true(worst < 8.0, "没有单步跳变(最大 %.1fm/s)" % worst)
+	# 瞬移时速度没变(还在冲刺结束的速度上):超出机动上限的部分缓缓收回上限,也不是一步跳下去
+	var m2 = _space_model(36000000.0, BASE)
+	var c2 = ControlInputs.new()
+	c2.afterburner = true
+	for i in 60:
+		m2.step(c2, DT)
+	c2.afterburner = false
+	m2.state.position = Vector3(0, 36000000.0, 2000000.0)
+	m2.cancel_sprint()
+	var jump := 0.0
+	prev = m2.state.velocity
+	for i in 120:
+		m2.step(c2, DT)
+		jump = maxf(jump, prev.distance_to(m2.state.velocity))
+		prev = m2.state.velocity
+	Harness.assert_true(jump < 12.0 and m2.state.velocity.z > BASE + 2000.0 - 700.0,
+		"速度没变的瞬移:不回刹、也不是一步跳变(2s 后 %.0fm/s,单步最大 %.1f)" % [m2.state.velocity.z, jump])

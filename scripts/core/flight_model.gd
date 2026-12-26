@@ -9,8 +9,16 @@
 ##      → 高速受过载限制、低速受升力限制，于是存在"理想转向速度"；空气稀薄时同样的速度也转不动
 ##   3) 航迹 = 升力 + 重力 + 推力 − 阻力；诱导阻力 ∝ 过载²，持续转弯一定掉速
 ##   4) 机体姿态以受限的角速度跟随航迹和坡度，机头略领先航迹 —— "机身先行、航线跟上"
-## 太空（动压不够）：沿用火箭爬升 / RCS 角速度指令 / 惯性阻尼 / 冲刺。两段按动压连续混合。
-## 过卡门线不能有断裂，所以太空那一层的阈值和系数一条都没动。
+## 太空（动压不够）：火箭爬升 / RCS 角速度指令 / 冲刺沿用；速度这一层 2026-12-26 为太空战重做（见下"太空层"）。
+## 两段按动压连续混合，过卡门线没有断裂。
+##
+## 太空层 —— 速度 = 轨道承载速度 + 机动速度
+##   承载速度由飞行计算机维持：进太空那一刻 = 当时的速度（连续），它不随机头转。
+##   从大气层爬上来的那一次，承载速度在约 40s 内靠向当地圆轨道速度（自动入轨，否则会一直往上飘）；
+##   在轨道上出生 / 瞬移的保持原样（环边出生就是故意直线飞向枢纽的），已经在圆轨道附近的只跟着轨道拐弯。
+##   机动速度才是飞行员控制的：油门 = 目标机动速度（0 ~ space_speed_max），减速板立刻减速，方向跟随机头。
+##   为什么要拆：以前整份速度跟随机头。在轨道上那是 3 ~ 7.7km/s —— 一掉头就和迎面的敌机以十几 km/s 对穿，
+##   缠斗不成立；拆开之后敌我相对速度只有机动速度的差（几百 m/s），轨道速度对大家是一样的。
 ##
 ## 坐标约定（机体系，右手系）：+Z=机头前、+Y=升力方向、**+X 是左翼**，右翼在 −X（右 = 前 × 上）。
 ## 输入符号：roll / turn / yaw 为正 = 向右；坡度 bank 为正 = 右坡度（右翼低、机背朝右）。
@@ -45,6 +53,12 @@ const G_BLACK_BUILD := 0.24      # /s：满过载时的累积速率（约 4.5s �
 const G_BLACK_DECAY := 0.6       # /s：过载降下来之后的消退速率
 const RED_BUILD := 0.6           # /s：红视（负过载）的累积速率
 const RED_DECAY := 1.5           # /s：红视的消退速率
+# —— 太空层 ——
+const TAU_CARRIER := 40.0        # s：承载速度向当地圆轨道速度靠拢的时间常数（自动入轨）
+const RCS_TAU := 0.12            # s：RCS 角速度响应的时间常数
+const U_TURN_RATE := 1.6         # /s：机动速度转向机头的速率（沿用原惯性阻尼的值："指向即飞行"）
+const U_OVER_BLEED := 300.0      # m/s²：机动速度超过上限时往回收到上限的速率（安全网，不该跳变）
+const TELEPORT_DV := 400.0       # m/s：一步之内速度跳变超过它 = 被瞬移 / 撞停，承载速度按新速度重新捕获
 
 ## 机体性能。类型是 AircraftStats，无头下类缓存不注册，所以按 Resource 用、按键名取值
 var stats: Resource = StatsS.make()
@@ -93,6 +107,17 @@ var _speed := 0.0
 var _q := 0.0
 var _g_vert := 1.0
 
+# —— 太空层 ——
+var _carrier := Vector3.ZERO     # 轨道承载速度（master 系，m/s）
+var _u := Vector3.ZERO           # 机动速度（master 系，m/s）：飞行员 / AI 真正控制的那部分
+var _car_fwd := Vector3(0.0, 0.0, 1.0)   # 承载速度的水平方向（纯径向爬升时也记得住航向）
+var _rcs_w := Vector3.ZERO       # RCS 角速度（机体系 rad/s，跨步保持）
+var _space_ok := false           # 承载速度是否已按当前速度捕获
+var _from_air := true            # 这一次捕获来自"从大气层爬上来"(新建的模型算;出生预设 / 瞬移不算)
+var _inserting := false          # 正在自动入轨
+var _space_k := 0.0              # 太空权重：0 = 纯大气，1 = 真空
+var _prev_nose := Vector3(0.0, 0.0, 1.0)
+
 
 static func _expo(v: float, e: float) -> float:
 	return signf(v) * pow(absf(v), e)
@@ -110,6 +135,13 @@ func reset_for_spawn() -> void:
 	_red = 0.0
 	_n_turn_s = 1.0
 	_cosb_sign = 1.0
+	_space_ok = false                   # 速度是被摆出来的：承载速度按新的速度重新捕获
+	# 太空权重先按摆出来的位置和速度估一次:出生后、走第一步之前,in_space() 就得是对的
+	# (波次导演在玩家的第一步之前就要决定刷大气层还是太空的敌机 —— 2026-12-26 冒烟查出来的)
+	_space_k = 1.0 - clampf(ATM.dynamic_pressure(ORB.altitude(state.position), state.velocity.length()) / Q_AIR_MIN, 0.0, 1.0)
+	_from_air = false                   # 不是从大气层爬上来的:不做自动入轨(环边出生要直线飞向枢纽)
+	_inserting = false
+	_rcs_w = Vector3.ZERO
 
 
 func step(inputs, dt: float) -> void:
@@ -127,6 +159,7 @@ func step(inputs, dt: float) -> void:
 	var g_vec: Vector3 = ORB.gravity_at(st.position)
 	var g: float = g_vec.length()
 	var air_w: float = clampf(q / Q_AIR_MIN, 0.0, 1.0)
+	_space_k = 1.0 - air_w
 	var nose: Vector3 = st.basis * Vector3(0.0, 0.0, 1.0)
 	var fwd_p: Vector3 = (st.velocity / speed) if speed > 1.0 else nose      # 航迹方向
 
@@ -164,17 +197,9 @@ func step(inputs, dt: float) -> void:
 		if nose.dot(up_dir0) > 0.85 and alt0 > 8000.0 and alt0 < 130000.0:
 			rocket_active = true
 			acc_nose += 880.0            # 沿机体轴 +880 m/s²
+	# 太空冲刺在 _step_maneuver 里(加在机动速度上,松开后刹回冲刺前的大小,承载速度不受影响)
 	sprint = false
 	sprint_brake = false
-	if alt > SPRINT_MIN_ALT:
-		if inputs.afterburner:
-			if _sprint_base < 0.0:
-				_sprint_base = speed                # 记下冲刺前的速度:松开后刹回到它
-			sprint = true
-			if speed < SPRINT_VMAX:
-				acc_nose += minf(SPRINT_ACCEL, (SPRINT_VMAX - speed) / dt)   # 最后一步只补到上限,不超出
-	else:
-		_sprint_base = -1.0
 
 	# —— 可用过载：min(结构 / 飞行员上限, 动压 × 升力面给得起的)。升力面的上限按"海平面理想速度下刚好 g_max"反推 ——
 	# 高速一侧是平的一条线(过载墙),低速一侧随空速平方掉(升力不够),交点就是理想转向速度
@@ -253,8 +278,12 @@ func step(inputs, dt: float) -> void:
 	# 推力沿机头;阻力沿航迹;重力是整个矢量(以前只算了沿航迹的分量,垂直分量漏了 ——
 	# 手放开时升力没有重力可抵,飞机一路往上爬);升力 / 舵力在垂直航迹的平面里
 	st.velocity += (nose * acc_nose + fwd_p * a_drag + g_vec) * dt + (a_lift + a_rudder) * air_w * dt
+	_step_space(st, nose, inputs, dt)        # 太空层:承载速度 + 机动速度,按大气权重和上面积分出的速度混合
 	var fwd_new: Vector3 = st.velocity.normalized()
-	turn_rate = fwd_p.angle_to(fwd_new) / dt if speed > 1.0 and dt > 0.0 else 0.0
+	var path_turn: float = fwd_p.angle_to(fwd_new) / dt if speed > 1.0 and dt > 0.0 else 0.0
+	# 太空里航迹几乎不随机头变,转向率改报机头的转动(相机 / HUD / 探针读它)
+	turn_rate = lerpf(path_turn, _prev_nose.angle_to(nose) / dt, _space_k)
+	_prev_nose = nose
 	st.position += st.velocity * dt
 
 	# —— 机头跟随：领先航迹一个迎角，方向舵给一点侧滑；角速度有上限，所以姿态过渡是平滑的 ——
@@ -283,37 +312,23 @@ func step(inputs, dt: float) -> void:
 		st.angular_velocity.z += roll_step / dt                # 绕机头轴正转 = 右滚(右翼下沉),和上面 basis 的转动一致
 	st.normalize_basis()
 
-	# —— 真空 RCS：动压不足时飞控直接指令角速度（符号与大气层一致），随动压连续淡出 ——
-	var rcs_auth: float = clampf(1.0 - q / 3000.0, 0.0, 1.0) * (1.0 - air_w)
-	if rcs_auth > 0.0:
-		var target_w := Vector3(
-			-_in_pitch * 1.1,              # 拉杆抬头
-			-(_in_yaw + _in_turn) * 0.5,   # 太空里没有升力,转向杆当偏航用。绕机体 +Y 正转是机头偏向 +X(左),所以取负
-			roll_in * 2.2,                 # 绕机头正转 = 右滚
-		) * rcs_auth
-		st.angular_velocity = st.angular_velocity.lerp(target_w, 1.0 - exp(-dt * 5.0))
-		var dv: Vector3 = st.angular_velocity * dt
-		if dv.length() > 1e-9:
-			# 显式右乘 = 机体系积分。Basis.rotated() 在此版本是左乘(世界系)，
-			# 会导致"右滚90°后拉杆仍往世界正上方爬升"的错误。
-			st.basis = st.basis * Basis(dv.normalized(), dv.length())
+	# —— 真空 RCS：动压不足时飞控直接指令角速度（符号与大气层一致：拉杆抬头 / 正 = 向右），随动压连续淡出 ——
+	# 角速度跨步保持、按时间常数趋向目标。以前每一步都先清零再插值(一步只走 8%),实际只有目标值的 8%
+	# （俯仰约 5°/s、偏航 2°/s，太空里掉个头要半分多钟 —— 没有战斗的时候没人发现，做太空战时量出来的）
+	var rcs_auth: float = clampf(1.0 - q / 3000.0, 0.0, 1.0) * _space_k
+	var target_w := Vector3(
+		-_in_pitch * float(stats.get("space_pitch_rate")),            # 拉杆抬头 = 绕机体 +X 负转
+		-(_in_yaw + _in_turn) * float(stats.get("space_yaw_rate")),    # 右舵 = 机头偏向 −X = 绕机体 +Y 负转(转向杆在太空当偏航用)
+		roll_in * float(stats.get("space_roll_rate")),                # 绕机头正转 = 右滚
+	) * rcs_auth
+	_rcs_w = _rcs_w.lerp(target_w, 1.0 - exp(-dt / RCS_TAU))
+	if _rcs_w.length_squared() > 1.0e-12:
+		var dv: Vector3 = _rcs_w * dt
+		# 显式右乘 = 机体系积分。Basis.rotated() 在此版本是左乘(世界系)，
+		# 会导致"右滚90°后拉杆仍往世界正上方爬升"的错误。
+		st.basis = st.basis * Basis(dv.normalized(), dv.length())
+		st.angular_velocity = (st.angular_velocity as Vector3) + _rcs_w
 		st.normalize_basis()
-
-	# —— 太空惯性阻尼(飞行计算机)：稀薄大气下抵消侧漂，指向即飞行（阈值与原来相同）——
-	if ORB.density_ratio(st.position) < 0.25:
-		var fwd: Vector3 = st.basis * Vector3(0.0, 0.0, 1.0)
-		var v_perp: Vector3 = st.velocity - fwd * st.velocity.dot(fwd)
-		st.velocity -= v_perp * (1.0 - exp(-dt * 1.6)) * (1.0 - air_w)
-
-	# —— 冲刺后的回刹(同一个飞行计算机)：沿速度反方向减速，回到冲刺前的速度为止 ——
-	if alt > SPRINT_MIN_ALT and _sprint_base >= 0.0 and not inputs.afterburner:
-		var over: float = st.velocity.length() - _sprint_base
-		if over > 1.0:
-			st.velocity -= st.velocity.normalized() * minf(SPRINT_ACCEL * dt, over)
-			sprint_brake = true
-		if st.velocity.length() - _sprint_base <= 1.0:
-			_sprint_base = -1.0                  # 刹到了:这一步就不算在回刹
-			sprint_brake = false
 
 	st.throttle = clampf(float(inputs.throttle), 0.0, 1.0)
 	st.afterburner = ab_on
@@ -368,9 +383,145 @@ func get_debug_snapshot() -> Dictionary:
 		"ideal_speed_ms": float(stats.get("ideal_speed")),
 		"turn_rate_deg": rad_to_deg(turn_rate),
 		"g_max": float(stats.get("g_max")),
+		"space": in_space(),
+		"space_k": _space_k,
+		"maneuver_speed_ms": _u.length(),                       # 太空:机动速度(油门定的那个)
+		"orbital_speed_ms": _carrier.length(),                  # 太空:轨道承载速度
+		"maneuver_target_ms": clampf(float(state.throttle), 0.0, 1.0) * float(stats.get("space_speed_max")),
 	}
 
 
 ## 出生 / 重生 / 瞬移之后调用：速度是被摆出来的，不能再按上一次冲刺的速度往回刹
 func cancel_sprint() -> void:
 	_sprint_base = -1.0
+
+
+func in_space() -> bool:
+	return _space_k >= 0.5
+
+
+## 轨道承载速度 / 机动速度(master 系)。敌机 AI 的速度控制、HUD 的太空读数从这里取
+func carrier_velocity() -> Vector3:
+	return _carrier
+
+
+func maneuver_velocity() -> Vector3:
+	return _u
+
+
+## 太空层。v_atm = 大气层这一步积分出来的速度（推力 / 重力 / 气动都在里面）。
+## 太空权重 k = 1 − 大气权重：k = 0 原样返回（大气层一个数都不变）；k = 1 速度 = 承载速度 + 机动速度。
+## 两个状态按同一个权重从混合后的速度里拆回来，所以任何时候都有 速度 == 承载 + 机动。
+func _step_space(st, nose: Vector3, inputs, dt: float) -> void:
+	var v_atm: Vector3 = st.velocity
+	var k: float = _space_k
+	if k <= 0.0:
+		_space_ok = false                  # 在大气层里：承载速度一直跟着实际速度走，进太空时才从它出发
+		_from_air = true                   # 下一次捕获 = 从大气层爬上来 → 自动入轨
+		return
+	# 一步之内的速度跳变（瞬移、撞上轨道设施被撞停）：承载速度按新速度重新捕获，
+	# 否则下一步会把它拉回旧轨道（撞停的船马上又以轨道速度扎进设施）
+	if _space_ok and v_atm.distance_to(_carrier + _u) > TELEPORT_DV:
+		_space_ok = false
+	if not _space_ok:
+		_carrier = v_atm
+		_u = Vector3.ZERO
+		_space_ok = true
+		_inserting = _from_air
+		_from_air = false
+		var h0 := _horizontal(v_atm, st.position)
+		if h0.length_squared() > 1.0:
+			_car_fwd = h0.normalized()
+	_transport_carrier(st.position, dt)
+	_step_maneuver(st, nose, inputs, dt)
+	st.velocity = v_atm.lerp(_carrier + _u, k)
+	_u = _u * k
+	_carrier = v_atm.lerp(_carrier, k)
+
+
+## 水平（切向）分量：去掉沿"当地竖直"的方向
+static func _horizontal(v: Vector3, pos: Vector3) -> Vector3:
+	var r_vec: Vector3 = pos - ORB.PLANET_C
+	if r_vec.length_squared() < 1.0:
+		return v
+	var up: Vector3 = r_vec.normalized()
+	return v - up * v.dot(up)
+
+
+## 承载速度沿轨道搬运：记下它沿大圆前进的方向（切向速度 / 半径）；按下面的规则决定要不要向圆轨道速度靠拢。
+## 承载速度本身只被"靠拢"改动 —— 不靠拢时它就是惯性系里的直线(和以前一样)。
+func _transport_carrier(pos: Vector3, dt: float) -> void:
+	var r_vec: Vector3 = pos - ORB.PLANET_C
+	var r: float = r_vec.length()
+	if r < 1.0:
+		return
+	var up: Vector3 = r_vec / r
+	var h: Vector3 = _carrier - up * _carrier.dot(up)
+	var hs: float = h.length()
+	if hs > 1.0:
+		_car_fwd = h / hs              # 有明确的水平方向就记住；纯径向（垂直爬升）时沿用上一个
+	var axis: Vector3 = up.cross(_car_fwd)
+	if axis.length_squared() > 1.0e-12:
+		_car_fwd = _car_fwd.rotated(axis.normalized(), hs / r * dt)
+	var v_circ: float = sqrt(ORB.GM / r)
+	var want: Vector3 = _car_fwd * v_circ
+	# 什么时候把承载速度往圆轨道速度上靠:
+	#   · 从大气层爬上来的(自动入轨):2km/s 斜着往上 → 约 40s 内变成当地的圆轨道速度
+	#   · 已经在圆轨道附近的(偏差不到 20%):只做小修正,让船跟着轨道拐弯(直线飞 90s 就会偏出 10%)
+	#   · 其它(环边出生 3079m/s 直线飞向枢纽、瞬移摆出来的速度):不动
+	# 撞停 / 悬停的船(速度不到圆轨道速度的 1/4)不会被凭空带上轨道速度。
+	var off: float = (_carrier - want).length() / maxf(v_circ, 1.0)
+	var relax: float = 0.0
+	if _inserting or off < 0.2:
+		relax = clampf(off * 10.0 - 1.0, 0.0, 1.0) \
+				* clampf(_carrier.length() / maxf(v_circ * 0.25, 1.0), 0.0, 1.0)
+	if relax > 0.0:
+		_carrier += (want - _carrier) * (1.0 - exp(-dt / TAU_CARRIER)) * relax
+
+
+## 机动速度：油门 = 目标大小（比例加减速，有上限），减速板立刻全力减速；方向跟随机头；然后是太空冲刺。
+func _step_maneuver(st, nose: Vector3, inputs, dt: float) -> void:
+	var u_max: float = float(stats.get("space_speed_max"))
+	var accel: float = float(stats.get("space_accel"))
+	var t_goal: float = clampf(float(inputs.throttle), 0.0, 1.0) * u_max
+	var along: float = _u.dot(nose)
+	var alt: float = ORB.altitude(st.position)
+	var boosting: bool = bool(inputs.afterburner) and alt > SPRINT_MIN_ALT
+	if boosting:
+		# —— 太空冲刺（130km 以上按住加力）：加在机动速度上；松开后刹回冲刺前的大小，承载速度不受影响 ——
+		if _sprint_base < 0.0:
+			_sprint_base = _u.length()        # 记下冲刺前的机动速度大小
+		sprint = true
+		var tot: float = (_carrier + _u).length()
+		if tot < SPRINT_VMAX:
+			_u += nose * minf(SPRINT_ACCEL * dt, SPRINT_VMAX - tot)   # 最后一步只补到上限,不超出
+	elif _sprint_base >= 0.0:
+		# 松开加力:沿机动速度反方向刹回冲刺前的大小
+		var over: float = _u.length() - _sprint_base
+		if over > 1.0 and not inputs.afterburner:
+			_u -= _u.normalized() * minf(SPRINT_ACCEL * dt, over)
+			sprint_brake = true
+		if _u.length() - _sprint_base <= 1.0:
+			_sprint_base = -1.0                  # 刹到了:这一步就不算在回刹
+			sprint_brake = false
+	elif along > u_max:
+		# 超过机动上限(瞬移时被摆出来的速度之类):缓缓收回到上限,不跳变
+		_u -= nose * minf(U_OVER_BLEED * dt, along - u_max)
+	else:
+		# —— 油门 = 目标机动速度:比例加减速(有上限)。冲刺 / 回刹期间不插手(那时机动速度本来就超出油门目标)——
+		var brake_acc: float = float(stats.get("space_brake"))
+		var acc: float
+		var braking: bool = bool(inputs.brake)
+		if braking:
+			acc = -brake_acc if along > 0.0 else brake_acc      # 减速板:把沿机头的速度减到 0 为止,不倒车(要后退就掉头)
+		else:
+			acc = clampf((t_goal - along) * 4.0, -float(stats.get("space_decel")), accel)
+			if inputs.afterburner and t_goal > along:
+				acc = maxf(acc, accel * 2.5)     # 冲刺线（130km）以下按加力：只是加速更快，不突破机动速度上限
+		var new_along: float = along + acc * dt
+		if braking and (along > 0.0) != (new_along > 0.0):
+			new_along = 0.0
+		_u += nose * (new_along - along)
+	# 指向即飞行（机动部分）：垂直机头的分量按时间常数消掉，大小基本不变 —— 掉头、侧滑漂移都靠它
+	var u_perp: Vector3 = _u - nose * _u.dot(nose)
+	_u -= u_perp * (1.0 - exp(-dt * U_TURN_RATE))

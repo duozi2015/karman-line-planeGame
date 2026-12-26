@@ -50,6 +50,9 @@ func _spawn(ring: bool) -> void:
 	var scn: PackedScene = load("res://scenes/flight_test.tscn")
 	_world = scn.instantiate()
 	root.add_child(_world)
+	# 只测飞行(环边直线飞行、沿轨道飞 5 分钟):波次导演关掉。太空战开始刷波次之后,
+	# 敌机会追上来开火,玩家站桩不到 10 秒就会被击落,和这里要量的事无关。start() 是延迟调用的,置真 _running 它就直接返回
+	_world.get_node_or_null("WaveDirector").set("_running", true)
 	_player = _world.get_node("Player")
 
 

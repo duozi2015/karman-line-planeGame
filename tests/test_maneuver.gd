@@ -272,28 +272,31 @@ func test_turn_and_yaw_positive_steer_right() -> void:
 
 
 ## ⑮ 太空里同一套符号(RCS):roll 为正右翼下沉,yaw / turn 为正机头偏向右。
-##    (太空层的 RCS 每步从零起算再插值,有效角速度只有目标值的约 8%:横滚约 0.18 rad/s、偏航约 0.04 rad/s,
-##     所以这里转 1.5s 才看得清。那是太空层原有的调校,这次只改了符号。)func test_space_rcs_uses_the_same_left_right_signs() -> void:
-	var m = FlightModel.new()
-	m.state.position = Vector3(0, 36000000.0, 0)      # 同步轨道高度:动压为 0,只有 RCS
-	m.state.velocity = Vector3(0, 0, 3079.0)
-	var ci = ControlInputs.new()
-	ci.roll = 1.0
-	for i in 90:
-		m.step(ci, DT)
-	var wing: Vector3 = (m.state.basis as Basis) * RIGHT0
-	Harness.assert_true(wing.y < -0.1, "太空 roll=+1 1.5s:右翼朝下(y = %.2f)" % wing.y)
+##    转向快慢的数值在 test_space_flight.gd 里量;这里只锁方向。
+func test_space_rcs_uses_the_same_left_right_signs() -> void:
+	var roll = _space_model()
+	var cr = ControlInputs.new()
+	cr.roll = 1.0
+	for i in 18:                                            # 0.3s
+		roll.step(cr, DT)
+	var wing: Vector3 = (roll.state.basis as Basis) * RIGHT0
+	Harness.assert_true(wing.y < -0.3, "太空 roll=+1 0.3s:右翼朝下(y = %.2f)" % wing.y)
 	for setting in [["yaw", 1.0, true], ["yaw", -1.0, false], ["turn", 1.0, true]]:
-		var n = FlightModel.new()
-		n.state.position = Vector3(0, 36000000.0, 0)
-		n.state.velocity = Vector3(0, 0, 3079.0)
+		var n = _space_model()
 		var c = ControlInputs.new()
 		c.set(setting[0], setting[1])
-		for i in 90:
+		for i in 30:
 			n.step(c, DT)
 		var f: Vector3 = (n.state.basis as Basis) * Vector3(0.0, 0.0, 1.0)
 		var rw := f.dot(RIGHT0)
 		if setting[2]:
-			Harness.assert_true(rw > 0.03, "太空 %s=+1 1.5s:机头偏向右(f·右 = %.3f)" % [setting[0], rw])
+			Harness.assert_true(rw > 0.1, "太空 %s=+1 0.5s:机头偏向右(f·右 = %.3f)" % [setting[0], rw])
 		else:
-			Harness.assert_true(rw < -0.03, "太空 %s=−1 1.5s:机头偏向左(f·右 = %.3f)" % [setting[0], rw])
+			Harness.assert_true(rw < -0.1, "太空 %s=−1 0.5s:机头偏向左(f·右 = %.3f)" % [setting[0], rw])
+
+
+func _space_model() -> RefCounted:
+	var m = FlightModel.new()
+	m.state.position = Vector3(0, 36000000.0, 0)      # 同步轨道高度:动压为 0,只有 RCS
+	m.state.velocity = Vector3(0, 0, 3079.0)
+	return m

@@ -41,6 +41,15 @@ extends Resource
 @export var stall_speed := 70.0          # m/s:低于它升力撑不住 1G(HUD 的失速告警按它算)
 @export var hp := 100.0
 
+# —— 太空(轨道承载速度 + 机动速度,见 flight_model.gd 的"太空层")。大气层的飞行 / 武器参数不套到太空 ——
+@export var space_pitch_rate := 1.5        # rad/s 俯仰角速度(约 86°/s)
+@export var space_yaw_rate := 1.0          # rad/s 偏航角速度(约 57°/s)
+@export var space_roll_rate := 2.8         # rad/s 滚转角速度(约 160°/s)
+@export var space_speed_max := 800.0       # m/s 机动速度上限(相对所在轨道)
+@export var space_accel := 150.0           # m/s² 朝目标机动速度加速
+@export var space_decel := 220.0           # m/s² 目标速度低于当前时减速
+@export var space_brake := 260.0           # m/s² 减速板(X):立刻全力减速
+
 
 ## 不写返回类型 AircraftStats、也不用类名调 new:新文件的 class_name 在无头检查时还没进类缓存,会报 Identifier not found
 static func make() -> Resource:
