@@ -42,7 +42,7 @@ func test_lock_builds_and_drops() -> void:
 	var t := _target(Vector3(0, 0, 1000))
 	var fwd := Vector3(0, 0, 1)
 	var steps := 0
-	while not ws.is_locked() and steps < 60:
+	while not ws.is_locked() and steps < 80:          # 默认弹种 ATM-01N 锁定 3s(用户 2026-12-27 指定),给到 4s
 		ws.update(0.05, Vector3.ZERO, fwd, t)
 		steps += 1
 	Harness.assert_true(ws.is_locked(), "目标在正前方应建立锁定, steps=%d" % steps)
@@ -80,7 +80,7 @@ func test_fire_missile_requires_lock() -> void:
 	var ws = WeaponSystem.new()
 	Harness.assert_true(not ws.try_fire_missile(Vector3.ZERO, Vector3(0, 0, 1)), "未锁定不能发射")
 	var t := _target(Vector3(0, 0, 1000))
-	for i in 40:
+	for i in 70:                                        # ATM-01N 锁定 3s
 		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), t)
 	Harness.assert_true(ws.is_locked(), "前置条件：已锁定")
 	var cnt: int = ws.ammo_left()
@@ -113,7 +113,7 @@ func test_lock_does_not_build_on_wide_angle_target() -> void:
 	Harness.assert_true(float(ws.lock_progress) == 0.0, "偏离机头 38° 的目标:锁定进度保持 0(实际 %.2f)" % float(ws.lock_progress))
 	var near := Vector3(sin(deg_to_rad(12.0)), 0, cos(deg_to_rad(12.0))) * 1500.0
 	var steps := 0
-	while not ws.is_locked() and steps < 60:
+	while not ws.is_locked() and steps < 80:
 		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), _target(near))
 		steps += 1
 	Harness.assert_true(ws.is_locked(), "偏离机头 12° 的目标:照常建立锁定")

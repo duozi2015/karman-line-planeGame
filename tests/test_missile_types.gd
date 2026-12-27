@@ -35,15 +35,18 @@ func _lock_time(ws, pos: Vector3, max_s := 6.0) -> float:
 
 
 ## ① 型号表就是用户给的那五个,数字一个不差
+##    2026-12-27 用户补给的:伤害、锁定时间、速度(标准速度 x 的倍数:ATM-01N x · ATM-01P 1.5x · ATM-02N 3x · SPA-01N x · SPA-01P 1.25x)
 func test_defs_match_the_users_spec() -> void:
 	Harness.assert_eq(MissileDefs.DEFS.size(), 5, "一共五个型号")
 	Harness.assert_eq(MissileDefs.ORDER[MissileDefs.REGIME_ATMO], ["ATM-01N", "ATM-01P", "ATM-02N"], "大气层的循环顺序")
 	Harness.assert_eq(MissileDefs.ORDER[MissileDefs.REGIME_SPACE], ["SPA-01N", "SPA-01P"], "太空的循环顺序")
+	# 弹种:[锁定角, 射程, 备弹, 保持锁定, 伤害, 锁定时间, 速度倍数]
 	var spec := {
-		"ATM-01N": [30.0, 1500.0, 4, false],
-		"ATM-01P": [35.0, 2200.0, 2, false],
-		"ATM-02N": [40.0, 5000.0, 2, true],
-		"SPA-01N": [30.0, 5000.0, 2, false],
+		"ATM-01N": [30.0, 1500.0, 4, false, 75.0, 3.0, 1.0],
+		"ATM-01P": [35.0, 2200.0, 2, false, 100.0, 1.5, 1.5],
+		"ATM-02N": [40.0, 5000.0, 2, true, 100.0, 2.5, 3.0],
+		"SPA-01N": [30.0, 5000.0, 2, false, 85.0, 1.5, 1.0],
+		"SPA-01P": [35.0, 7500.0, 2, false, 100.0, 2.5, 1.25],    # 锥角 / 射程 / 备弹是我的默认值,这里一并锁住现值
 	}
 	for mn in spec:
 		var d: Dictionary = MissileDefs.get_def(mn)
@@ -53,7 +56,11 @@ func test_defs_match_the_users_spec() -> void:
 		Harness.assert_true(is_equal_approx(float(d.get("range", -1.0)), float(want[1])), "%s 射程 %dm(实际 %s)" % [mn, int(want[1]), str(d.get("range"))])
 		Harness.assert_eq(int(d.get("ammo", -1)), int(want[2]), "%s 备弹 %d 发" % [mn, int(want[2])])
 		Harness.assert_eq(bool(d.get("keep_lock", false)), bool(want[3]), "%s 要不要保持锁定" % mn)
-		for k in ["init", "accel", "max", "turn", "hit_r", "lock_time", "regime", "role"]:
+		Harness.assert_true(is_equal_approx(float(d.get("damage", -1.0)), float(want[4])), "%s 伤害 %d(实际 %s)" % [mn, int(want[4]), str(d.get("damage"))])
+		Harness.assert_true(is_equal_approx(float(d.get("lock_time", -1.0)), float(want[5])), "%s 锁定时间 %.1fs(实际 %s)" % [mn, float(want[5]), str(d.get("lock_time"))])
+		Harness.assert_true(is_equal_approx(float(d.get("speed_mult", -1.0)), float(want[6])), "%s 速度 %.2fx(实际 %s)" % [mn, float(want[6]), str(d.get("speed_mult"))])
+		Harness.assert_true(is_equal_approx(MissileDefs.max_speed(mn), MissileDefs.STANDARD_SPEED[MissileDefs.regime_of(mn)] * float(want[6])), "%s 巡航速度 = 标准速度 × 倍数" % mn)
+		for k in ["init", "accel", "speed_mult", "turn", "hit_r", "lock_time", "damage", "regime", "role"]:
 			Harness.assert_true(d.has(k), "%s 缺参数 %s" % [mn, k])
 	Harness.assert_eq(MissileDefs.regime_of("SPA-01N"), MissileDefs.REGIME_SPACE, "SPA-01N 仅太空可用")
 	Harness.assert_eq(MissileDefs.regime_of("SPA-01P"), MissileDefs.REGIME_SPACE, "SPA-01P 仅太空可用")
@@ -63,9 +70,11 @@ func test_defs_match_the_users_spec() -> void:
 
 ## ② P 型比 N 型快(用户对 SPA-01P 明说了"速度比 SPA-01N 更快")
 func test_p_type_is_faster_than_n_type() -> void:
-	Harness.assert_true(float(MissileDefs.get_def("SPA-01P")["max"]) > float(MissileDefs.get_def("SPA-01N")["max"]),
-		"SPA-01P 的速度 %d > SPA-01N 的 %d" % [int(MissileDefs.get_def("SPA-01P")["max"]), int(MissileDefs.get_def("SPA-01N")["max"])])
-	Harness.assert_true(float(MissileDefs.get_def("ATM-01P")["max"]) > float(MissileDefs.get_def("ATM-01N")["max"]), "ATM-01P 也比 ATM-01N 快")
+	Harness.assert_true(MissileDefs.max_speed("SPA-01P") > MissileDefs.max_speed("SPA-01N"),
+		"SPA-01P 的速度 %d > SPA-01N 的 %d" % [int(MissileDefs.max_speed("SPA-01P")), int(MissileDefs.max_speed("SPA-01N"))])
+	Harness.assert_true(MissileDefs.max_speed("ATM-01P") > MissileDefs.max_speed("ATM-01N"), "ATM-01P(1.5x)也比 ATM-01N 快")
+	Harness.assert_true(is_equal_approx(MissileDefs.max_speed("ATM-02N"), 1860.0) and is_equal_approx(MissileDefs.max_speed("SPA-01P"), 1250.0),
+		"ATM-02N = 3 × 620 = 1860m/s,SPA-01P = 1.25 × 1000 = 1250m/s")
 	var fast = MissileState.new()
 	var slow = MissileState.new()
 	fast.launch(Vector3.ZERO, FWD, Vector3.ZERO, MissileDefs.flight_profile("SPA-01P"))
@@ -134,39 +143,40 @@ func test_firing_consumes_the_current_type_and_switches_when_empty() -> void:
 	Harness.assert_true(float(ws.lock_progress) == 0.0, "自动换弹种后也要重新锁定")
 
 
-## ⑥ 锁定包线按弹种走:射程和锥角都是用户给的那个数,不是"打个七折"
+## ⑥ 锁定包线按弹种走:射程和锥角都是用户给的那个数,不是"打个七折";
+##    锁定时间在整个包线内就是用户给的那个数(锥心贴脸、射程边、锥边一样快)
 func test_lock_envelope_is_the_advertised_range_and_cone() -> void:
 	var ws = WeaponSystem.new()
 	# ATM-01N:30° / 1500m
-	var t0 := _lock_time(ws, Vector3(0, 0, 1450.0), 4.0)
-	Harness.assert_true(t0 > 0.0 and t0 <= 3.0, "01N:射程边上 1450m 照样锁得上(%.2fs)" % t0)
+	var t0 := _lock_time(ws, Vector3(0, 0, 1450.0), 6.0)
+	Harness.assert_true(t0 > 0.0 and absf(t0 - 3.0) < 0.1, "01N:射程边上 1450m 照样锁得上,%.2fs(用户指定 3s)" % t0)
 	ws = WeaponSystem.new()
 	_lock_time(ws, Vector3(0, 0, 1600.0), 4.0)
 	Harness.assert_true(float(ws.lock_progress) == 0.0, "01N 射程 1500m:1600m 锁不上(进度 %.2f)" % float(ws.lock_progress))
 	ws = WeaponSystem.new()
-	_lock_time(ws, _off(32.0, 1000.0), 4.0)
+	_lock_time(ws, _off(32.0, 1000.0), 6.0)
 	Harness.assert_true(float(ws.lock_progress) == 0.0, "01N 锁定角 30°:偏离 32° 锁不上(进度 %.2f)" % float(ws.lock_progress))
 	# ATM-01P:35° / 2200m
 	ws = WeaponSystem.new()
 	ws.cycle_missile()
 	var t31 := _lock_time(ws, _off(31.0, 1000.0), 6.0)
-	Harness.assert_true(t31 > 0.0 and t31 <= 4.0, "01P 锁定角 35°:偏离 31° 锁得上(%.2fs;01N 锁不上的角度)" % t31)
+	Harness.assert_true(t31 > 0.0 and absf(t31 - 1.5) < 0.1, "01P 锁定角 35°:偏离 31° 锁得上,%.2fs(用户指定 1.5s;01N 锁不上的角度)" % t31)
 	ws = WeaponSystem.new()
 	ws.cycle_missile()
 	var tp := _lock_time(ws, Vector3(0, 0, 2150.0), 6.0)
-	Harness.assert_true(tp > 0.0 and tp <= 3.0, "01P:2150m(射程 2200m 的边上)%.2fs 锁上" % tp)
+	Harness.assert_true(tp > 0.0 and absf(tp - 1.5) < 0.1, "01P:2150m(射程 2200m 的边上)%.2fs 锁上(射程边和锥边一样快)" % tp)
 	# ATM-02N:40° / 5000m
 	ws = WeaponSystem.new()
 	ws.cycle_missile()
 	ws.cycle_missile()
 	Harness.assert_eq(ws.current, "ATM-02N", "换到 02N")
 	var tm := _lock_time(ws, _off(38.0, 1000.0), 8.0)
-	Harness.assert_true(tm > 0.0 and tm <= 4.5, "02N 锁定角 40°:偏离 38° 也能在 4.5s 内锁上(实际 %.2fs)" % tm)
+	Harness.assert_true(tm > 0.0 and absf(tm - 2.5) < 0.1, "02N 锁定角 40°:偏离 38° 也能锁上,%.2fs(用户指定 2.5s)" % tm)
 	ws = WeaponSystem.new()
 	ws.cycle_missile()
 	ws.cycle_missile()
 	tm = _lock_time(ws, Vector3(0, 0, 4800.0), 8.0)
-	Harness.assert_true(tm > 0.0 and tm <= 5.0, "02N:4800m %.2fs 锁上(01N / 01P 够不到)" % tm)
+	Harness.assert_true(tm > 0.0 and absf(tm - 2.5) < 0.1, "02N:4800m %.2fs 锁上(01N / 01P 够不到)" % tm)
 	ws = WeaponSystem.new()
 	ws.cycle_missile()
 	ws.cycle_missile()
@@ -176,7 +186,7 @@ func test_lock_envelope_is_the_advertised_range_and_cone() -> void:
 	ws = WeaponSystem.new()
 	ws.set_regime(true, Vector3.ZERO)
 	tm = _lock_time(ws, Vector3(0, 0, 4900.0), 6.0)
-	Harness.assert_true(tm > 0.0 and tm <= 2.6, "SPA-01N:4900m %.2fs 锁上" % tm)
+	Harness.assert_true(tm > 0.0 and absf(tm - 1.5) < 0.1, "SPA-01N:4900m %.2fs 锁上(用户指定 1.5s)" % tm)
 
 
 ## ⑦ 导弹按射程限程:到了射程就熄火,飞不远过它;射程内打得中
@@ -189,7 +199,7 @@ func test_missile_flies_no_farther_than_its_range() -> void:
 		if m.is_done():
 			break
 	Harness.assert_true(m.expired and not m.hit, "ATM-01N 打不到 60km 外:射程耗尽脱靶")
-	Harness.assert_true(m.flown >= 1500.0 and m.flown < 1515.0, "飞过的路程停在射程 1500m(实际 %.1fm)" % m.flown)
+	Harness.assert_true(m.flown >= 1500.0 and m.flown < 1520.0, "飞过的路程停在射程 1500m(实际 %.1fm)" % m.flown)
 	Harness.assert_true(absf(m.position.z - 1500.0) < 15.0, "熄火的位置离出发点 %.1fm" % m.position.z)
 	var m2 = MissileState.new()
 	m2.launch(Vector3.ZERO, FWD, Vector3.ZERO, MissileDefs.flight_profile("ATM-02N"))
@@ -197,7 +207,7 @@ func test_missile_flies_no_farther_than_its_range() -> void:
 		m2.update(DT, far)
 		if m2.is_done():
 			break
-	Harness.assert_true(m2.expired and m2.flown >= 5000.0 and m2.flown < 5030.0, "ATM-02N 停在射程 5000m(实际 %.1fm;容差 = 一步的路程)" % m2.flown)
+	Harness.assert_true(m2.expired and m2.flown >= 5000.0 and m2.flown < 5045.0, "ATM-02N 停在射程 5000m(实际 %.1fm;容差 = 1860m/s 时一步 31m)" % m2.flown)
 	# 射程内:01N 打 1400m 外静止目标命中
 	var m3 = MissileState.new()
 	m3.launch(Vector3.ZERO, FWD, Vector3.ZERO, MissileDefs.flight_profile("ATM-01N"))
@@ -286,7 +296,7 @@ func test_atm02_never_relocks_after_losing_the_target() -> void:
 	Harness.assert_true(m.lock_lost, "目标回到锥里也不重锁")
 	Harness.assert_true(straight_ok, "断引导之后沿弹道直飞,不再转弯")
 	Harness.assert_true(m.expired and not m.hit, "没打中,飞到射程耗尽")
-	Harness.assert_true(m.flown >= 5000.0 and m.flown < 5015.0, "飞到 5000m 为止(实际 %.1fm)" % m.flown)
+	Harness.assert_true(m.flown >= 5000.0 and m.flown < 5045.0, "飞到 5000m 为止(实际 %.1fm)" % m.flown)
 
 
 ## ⑪ 不需要保持锁定的弹种(01N / 01P / SPA 系列):发射后不用管,guided 传 false 也照样追

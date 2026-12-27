@@ -355,7 +355,7 @@ func _process(_delta: float) -> bool:
 				7:
 					if not is_instance_valid(_drone) or float(_drone.damage.hp) < 60.0:
 						var hp: float = float(_drone.damage.hp) if is_instance_valid(_drone) else 0.0
-						_e_print(flying.is_empty(), "第二枚 02N 保持机头对准:%.1fs 命中(靶机血 %.0f,在途 %d 枚)" % [float(_t) / 60.0, hp, flying.size()])
+						_e_print(flying.is_empty(), "第二枚 02N 保持机头对准:%.1fs 命中,100 点伤害一发送掉 60 血的靶机(靶机血 %.0f,在途 %d 枚)" % [float(_t) / 60.0, hp, flying.size()])
 						if _bad > 0:
 							_fail("E 段有 %d 条检查没过" % _bad)
 							return true

@@ -239,7 +239,8 @@ func _process(_delta: float) -> bool:
 			if int(_v.get("c_kill", 0)) > 0:
 				var after: float = float(_v.get("c_hp_after", -1.0))
 				_check(bool(_v["locked_seen"]), "C 太空里建立了锁定(圆环变红)")
-				_check(after > 15.0 and after < 25.0 and float(_v.get("c_hit_amount", 0.0)) > 70.0, "C 第一枚导弹命中:敌机 100 → %.0f 血(伤害 %.0f)" % [after, float(_v.get("c_hit_amount", 0.0))])
+				# SPA-01N 伤害 85(用户 2026-12-27):第一枚 100 → 15,第二枚击落
+				_check(after > 10.0 and after < 20.0 and absf(float(_v.get("c_hit_amount", 0.0)) - 85.0) < 0.5, "C 第一枚导弹命中:敌机 100 → %.0f 血(伤害 %.0f)" % [after, float(_v.get("c_hit_amount", 0.0))])
 				_check(int(_v["fired"]) >= 2 and int(_v["fired"]) <= 3, "C 击落第一架:一共发射 %d 枚,%.1fs" % [int(_v["fired"]), float(_t) / 60.0])
 				_next()
 			elif _t > 2400:

@@ -19,7 +19,7 @@ const MissileVisual = preload("res://scripts/fx/missile_visual.gd")
 const BodyKin = preload("res://scripts/combat/body_kin.gd")
 
 const GUN_DAMAGE := 8.0
-const MISSILE_DAMAGE := 80.0
+const MISSILE_DAMAGE := 80.0   # 旧的全局伤害,只在型号表缺 damage 时兜底;实际伤害按弹种走(missile_defs.gd)
 const GUN_RANGE := 2600.0
 const GUN_RANGE_SPACE := 3200.0     # 太空里机炮的作用距离(瞬发命中,和大气层同一套)
 const GUN_SPREAD := 0.006
@@ -225,7 +225,8 @@ func _fire_missile(body: Node3D, fwd: Vector3) -> void:
 	# 和玩家之后换到哪个弹种无关
 	_shots.append({"state": m, "target": _target_node, "visual": visual, "missile": fired,
 		"keep_lock": bool(def.get("keep_lock", false)), "fov": float(def.get("fov_deg", 0.0)),
-		"range": float(def.get("range", 0.0)), "lost": false})
+		"range": float(def.get("range", 0.0)), "lost": false,
+		"damage": float(def.get("damage", MISSILE_DAMAGE))})      # 伤害按弹种(ATM-01N 75 / SPA-01N 85 / 其余 100)
 	_target_node.set("missile_incoming", true)
 	fired_missile.emit(_target_node, fired)
 
@@ -254,10 +255,11 @@ func _update_shots(delta: float, body: Node3D) -> void:
 				missile_guidance_lost.emit(String(rec.missile))
 			if m.hit:
 				var was_dead: bool = tgt.has_method("is_dead") and tgt.is_dead()
-				tgt.take_damage(MISSILE_DAMAGE)
+				var dmg: float = float(rec.get("damage", MISSILE_DAMAGE))
+				tgt.take_damage(dmg)
 				# 死亡爆炸由敌机 _die() 负责(避免双爆炸);存活受击不爆
 				if not was_dead:
-					target_hit.emit(tgt, MISSILE_DAMAGE)
+					target_hit.emit(tgt, dmg)
 					if tgt.has_method("is_dead") and tgt.is_dead():
 						target_killed.emit(tgt)
 				tgt.set("missile_incoming", false)

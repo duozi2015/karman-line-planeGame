@@ -91,7 +91,7 @@ func test_space_missile_cannot_catch_a_sprinting_target() -> void:
 
 
 ## ⑤ 太空锁定按弹种走(2026-12-26 导弹分型):SPA-01N 射程 5km,锁不了 5.5km 的目标;换到 SPA-01P(7.5km)就能锁。
-##    锁定时间在包线内基本不变(贴脸 1.2s,射程边约 1.6s)
+##    锁定时间就是用户给的那个数(SPA-01P 2.5s,包线内不变)
 func test_space_lock_follows_the_missile_type() -> void:
 	var far := {"position": Vector3(0, 0, 5500.0), "velocity": Vector3.ZERO, "alive": true}
 	var ws = WeaponSystem.new()
@@ -105,8 +105,7 @@ func test_space_lock_follows_the_missile_type() -> void:
 	while not ws.is_locked() and steps < 200:
 		ws.update(0.05, Vector3.ZERO, Vector3(0, 0, 1), far)
 		steps += 1
-	Harness.assert_true(ws.is_locked() and steps * 0.05 < 4.0, "SPA-01P:5.5km 正前方的目标 %.2fs 锁上" % (steps * 0.05))
-	Harness.assert_true(steps * 0.05 < 2.6, "SPA-01P:在射程边上(5.5km / 7.5km)锁定也只要 2.5s 以内(实际 %.2fs)—— 锁定时间在包线内基本不变" % (steps * 0.05))
+	Harness.assert_true(ws.is_locked() and absf(steps * 0.05 - 2.5) < 0.15, "SPA-01P:5.5km 正前方的目标 %.2fs 锁上(用户指定 2.5s;在射程边上也是这个数)" % (steps * 0.05))
 
 
 ## ⑥ 太空自动驾驶:目标在右 → 右偏航;在上方 → 拉杆;在侧后方 → 两个轴一起满舵掉头

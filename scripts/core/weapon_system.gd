@@ -23,7 +23,6 @@ const GUN_HEAT_COOL := 0.25   # 冷却速率 /s
 const GUN_OVERHEAT := 1.0     # 过热阈值
 const GUN_RESET := 0.6        # 过热后冷却到此值才可再射
 const LOCK_MIN_DIST := 10.0   # m：比这更近的不算锁定（目标在自己身上 / 刚出膛）
-const LOCK_EDGE_SLOWDOWN := 0.35   # 目标在射程边时锁定速度降到 (1 − 这个数)
 const LOCK_LOSE_RATE := 0.9   # 出了锁定范围后锁定进度每秒衰减多少（相对该弹种的锁定时间）
 const CM_COOLDOWN := 1.5      # 干扰弹共用冷却 s
 
@@ -92,8 +91,9 @@ func update(delta: float, launcher_pos: Vector3, launcher_fwd: Vector3, target: 
 	_update_lock(delta, launcher_pos, launcher_fwd, target)
 
 
-## 锁定进度按当前弹种算。目标在锥内：锥心、贴脸锁得最快（= 这个弹种的 lock_time），
-## 越靠锥边、越接近射程越慢（锥边 50%、射程边 65%，最差约为标称时间的 3 倍）。出了锥 / 射程：进度衰减到 0 就丢锁定。
+## 锁定进度按当前弹种算。目标在"锁定锥 + 射程"内：每秒涨 1 / lock_time —— 用户给的锁定时间（2026-12-27）
+## 就是包线内的实际锁定时间。出了范围：进度衰减，归零就丢锁定。
+## （以前偏离机头、接近射程会变慢，最差 3 倍。用户给了锁定时间之后再这样算，ATM-01N 在锥边要 9 秒，迎头接敌根本锁不上）
 func _update_lock(delta: float, pos: Vector3, fwd: Vector3, target: Dictionary) -> void:
 	var d := current_def()
 	if d.is_empty():
@@ -105,13 +105,7 @@ func _update_lock(delta: float, pos: Vector3, fwd: Vector3, target: Dictionary) 
 	var lock_time := float(d["lock_time"])
 	var to_t: Vector3 = (target.get("position", pos) as Vector3) - pos
 	var dist := to_t.length()
-	var rate: float
-	if in_lock_zone(pos, fwd, target, fov, rng):
-		var angle_deg := rad_to_deg(fwd.normalized().angle_to(to_t / dist))
-		# 偏离机头线性变慢:锥边 50%(第一版用平方根,偏离 38° 的中距弹要 7 秒多才锁上,等于锥角写了 40° 却用不上)
-		rate = (1.0 - 0.5 * angle_deg / fov) * (1.0 - LOCK_EDGE_SLOWDOWN * dist / rng) / lock_time
-	else:
-		rate = -LOCK_LOSE_RATE / lock_time
+	var rate: float = (1.0 / lock_time) if in_lock_zone(pos, fwd, target, fov, rng) else (-LOCK_LOSE_RATE / lock_time)
 	lock_progress = clampf(lock_progress + rate * delta, 0.0, 1.0)
 	if lock_progress >= 1.0:
 		lock_phase = LockPhase.LOCKED
